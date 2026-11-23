@@ -11,7 +11,7 @@ import { TabId } from '../types';
 export type { TabId };
 
 /** Tab yang ditampilkan tanpa sidebar master (halaman publik / portal siswa). */
-export const PUBLIC_TABS: TabId[] = ['showcase', 'cek', 'kelas7', 'pengganti', 'kuis', 'excel', 'materi', 'praktek'];
+export const PUBLIC_TABS: TabId[] = ['showcase', 'pengganti', 'kuis', 'excel', 'materi', 'praktek', 'student_login', 'student_home'];
 
 export function isPublicTab(tab: TabId): boolean {
   return PUBLIC_TABS.includes(tab);
@@ -19,6 +19,7 @@ export function isPublicTab(tab: TabId): boolean {
 
 /** Jalur URL kanonik untuk setiap tab. */
 export const TAB_PATHS: Record<TabId, string> = {
+  student_home: '/',
   showcase: '/arsip-karya',
   master: '/master',
   tasks: '/master/tasks',
@@ -26,16 +27,17 @@ export const TAB_PATHS: Record<TabId, string> = {
   grades: '/master/grades',
   calculator: '/master/calculator',
   spreadsheet: '/master/spreadsheet',
-  cek: '/cek',
-  kelas7: '/kelas7',
+  cek: '/login-siswa',
+  kelas7: '/login-siswa',
   pengganti: '/pengganti',
   substitute_tasks: '/master/substitute',
   kuis: '/kuis',
   master_quiz: '/master/quiz',
   excel: '/',
   master_excel: '/master/excel',
-  materi: '/',
+  materi: '/materi',
   praktek: '/praktek',
+  student_login: '/login-siswa',
 };
 
 /**
@@ -45,6 +47,8 @@ export const TAB_PATHS: Record<TabId, string> = {
  * Urutan tidak berpengaruh; React Router memilih kecocokan paling spesifik.
  */
 export const PATH_ALIASES: Array<{ path: string; tab: TabId }> = [
+  { path: '/', tab: 'student_home' },
+  { path: '/materi', tab: 'materi' },
   { path: '/arsip-karya', tab: 'showcase' },
   { path: '/showcase', tab: 'showcase' },
   { path: '/master/excel', tab: 'master_excel' },
@@ -54,13 +58,7 @@ export const PATH_ALIASES: Array<{ path: string; tab: TabId }> = [
   { path: '/ujian', tab: 'kuis' },
   { path: '/master/quiz', tab: 'master_quiz' },
   { path: '/master/kuis', tab: 'master_quiz' },
-  { path: '/kelas7', tab: 'kelas7' },
-  { path: '/kelas-7', tab: 'kelas7' },
-  { path: '/cek-kelas7', tab: 'kelas7' },
-  { path: '/cek7', tab: 'kelas7' },
-  { path: '/cek', tab: 'cek' },
-  { path: '/check', tab: 'cek' },
-  { path: '/login-siswa', tab: 'cek' },
+  { path: '/login-siswa', tab: 'student_login' },
   { path: '/pengganti', tab: 'pengganti' },
   { path: '/tugas-pengganti', tab: 'pengganti' },
   { path: '/pengganti-kka2', tab: 'pengganti' },

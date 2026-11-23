@@ -57,6 +57,7 @@ import {
 } from '../data/studentsAll';
 import { formatDurationMMSS } from '../services/firebaseAuth';
 import { playNotificationChime } from '../services/sound';
+import { getStudentSession } from '../services/studentSession';
 
 interface StudentQuizViewProps {
   initialPin?: string;
@@ -138,6 +139,8 @@ export const StudentQuizView: React.FC<StudentQuizViewProps> = ({
   );
   const [pinInput, setPinInput] = useState<string>(initialPin.toUpperCase());
   const [entryError, setEntryError] = useState<string | null>(null);
+  const [liveRoomCode, setLiveRoomCode] = useState('');
+  const [liveRoomStatus, setLiveRoomStatus] = useState<string | null>(null);
 
   // Active Exam Session State
   const [activeQuiz, setActiveQuiz] = useState<InteractiveQuiz | null>(null);
@@ -230,9 +233,23 @@ export const StudentQuizView: React.FC<StudentQuizViewProps> = ({
     };
   }, []);
 
+  // Gunakan identitas siswa dari halaman login jika tersedia.
+  useEffect(() => {
+    const session = getStudentSession();
+    if (!session) return;
+    setSelectedClass(session.student.className);
+    setSelectedAttendanceNo(Number(session.student.attendanceNo || 1));
+  }, []);
+
   // Update URL search params if initialPin provided
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    const session = getStudentSession();
+    if (session) {
+      setSelectedClass(session.student.className);
+      setSelectedAttendanceNo(Number(session.student.attendanceNo || 1));
+      return;
+    }
     const qPin = params.get('pin');
     const qClass = params.get('kelas');
     const qAbsen = params.get('absen');
@@ -479,6 +496,69 @@ export const StudentQuizView: React.FC<StudentQuizViewProps> = ({
     );
     setElapsedSeconds(0);
     setIsExamRunning(true);
+  };
+
+  const handleJoinLiveRoom = async () => {
+    setEntryError(null);
+    setLiveRoomStatus(null);
+    const session = getStudentSession();
+    if (!session) {
+      setEntryError('Silakan login siswa terlebih dahulu menggunakan NIPD.');
+      return;
+    }
+    if (!/^\d{6}$/.test(liveRoomCode)) {
+      setEntryError('Kode ruangan harus 6 angka.');
+      return;
+    }
+
+    try {
+      const joinResponse = await fetch(`/api/quiz-rooms/${liveRoomCode}/join`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-student-token': session.token,
+        },
+      });
+      const joinJson = await joinResponse.json();
+      if (!joinResponse.ok || !joinJson.success) {
+        throw new Error(joinJson.message || 'Gagal bergabung ke ruangan.');
+      }
+
+      const room = joinJson.room;
+      const foundQuiz = quizzes.find((quiz) => quiz.id === room.quizId);
+      if (!foundQuiz) {
+        throw new Error('Paket kuis ruangan belum tersedia di perangkat ini.');
+      }
+      setLiveRoomStatus(
+        room.status === 'waiting'
+          ? 'BERHASIL BERGABUNG — MENUNGGU GURU MEMULAI'
+          : room.status === 'playing'
+            ? 'RUANGAN AKTIF — SILAKAN MULAI'
+            : 'RUANGAN SUDAH SELESAI'
+      );
+      if (room.status === 'playing') {
+        handleStartQuiz(foundQuiz);
+      } else if (room.status === 'waiting') {
+        const poll = window.setInterval(async () => {
+          try {
+            const statusResponse = await fetch(`/api/quiz-rooms/${liveRoomCode}`);
+            const statusJson = await statusResponse.json();
+            if (statusJson.room?.status === 'playing') {
+              window.clearInterval(poll);
+              setLiveRoomStatus('RUANGAN AKTIF — KUIS DIMULAI');
+              handleStartQuiz(foundQuiz);
+            } else if (statusJson.room?.status === 'finished') {
+              window.clearInterval(poll);
+              setLiveRoomStatus('RUANGAN SUDAH SELESAI');
+            }
+          } catch {
+            // Tetap mencoba pada interval berikutnya.
+          }
+        }, 3000);
+      }
+    } catch (error) {
+      setEntryError(error instanceof Error ? error.message : 'Gagal bergabung ke ruangan.');
+    }
   };
 
   // 1-Second Exam Countdown Timer (hanya mode yang memakai timer keseluruhan)
@@ -760,6 +840,27 @@ export const StudentQuizView: React.FC<StudentQuizViewProps> = ({
 
       const res = await submitQuizAttemptToServer(submissionPayload);
       setSubmissions(res.submissions);
+      if (liveRoomCode && /^\d{6}$/.test(liveRoomCode)) {
+        const session = getStudentSession();
+        if (session) {
+          try {
+            await fetch(`/api/quiz-rooms/${liveRoomCode}/status`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'x-student-token': session.token,
+              },
+              body: JSON.stringify({
+                status: 'finished',
+                score: finalScore,
+                progress: 100,
+              }),
+            });
+          } catch {
+            // Hasil akademik tetap disimpan meskipun pembaruan room gagal.
+          }
+        }
+      }
       setCompletedSubmission(submissionPayload);
       setIsExamRunning(false);
       playNotificationChime();
@@ -2208,7 +2309,7 @@ export const StudentQuizView: React.FC<StudentQuizViewProps> = ({
               onClick={() => onNavigateCek(isGrade7 ? '7' : '8')}
               className="px-5 py-2.5 text-xs font-bold bg-[#2e59e6] hover:bg-blue-700 text-white border-2 border-[#1a1a1a] shadow-[3px_3px_0px_#1a1a1a] cursor-pointer"
             >
-              LIHAT RINCIAN NILAI DI HALAMAN CEK ({isGrade7 ? '/kelas7' : '/cek'}) →
+              LIHAT RINCIAN NILAI DI PROFIL SISWA →
             </button>
           </div>
         </div>
@@ -2384,6 +2485,7 @@ export const StudentQuizView: React.FC<StudentQuizViewProps> = ({
             <label className="block text-xs font-bold text-[#1a1a1a]">PILIH KELAS:</label>
             <select
               value={selectedClass}
+              disabled={Boolean(getStudentSession())}
               onChange={(e) => {
                 setSelectedClass(e.target.value);
                 setSelectedAttendanceNo(1);
@@ -2414,6 +2516,7 @@ export const StudentQuizView: React.FC<StudentQuizViewProps> = ({
             </label>
             <select
               value={selectedAttendanceNo}
+              disabled={Boolean(getStudentSession())}
               onChange={(e) => setSelectedAttendanceNo(Number(e.target.value))}
               className="w-full bg-white border-2 border-[#1a1a1a] px-3 py-2.5 text-xs font-bold text-[#1a1a1a] shadow-[2px_2px_0px_#1a1a1a]"
             >
@@ -2448,6 +2551,38 @@ export const StudentQuizView: React.FC<StudentQuizViewProps> = ({
             </button>
           </div>
         </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-3 border-t-2 border-dashed border-slate-300 pt-4">
+          <div className="space-y-1.5">
+            <label className="block text-xs font-bold text-[#1a1a1a]">
+              02. KODE RUANGAN LIVE:
+            </label>
+            <input
+              type="text"
+              inputMode="numeric"
+              maxLength={6}
+              value={liveRoomCode}
+              onChange={(event) =>
+                setLiveRoomCode(event.target.value.replace(/\D/g, '').slice(0, 6))
+              }
+              placeholder="6 digit"
+              className="w-full bg-white border-2 border-[#1a1a1a] px-3 py-2.5 text-sm font-black tracking-[0.35em]"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={handleJoinLiveRoom}
+            className="sm:self-end py-2.5 px-4 bg-emerald-700 hover:bg-emerald-800 text-white font-black text-[10px] border-2 border-[#1a1a1a] shadow-[3px_3px_0px_#1a1a1a]"
+          >
+            BERGABUNG LIVE
+          </button>
+        </div>
+
+        {liveRoomStatus && (
+          <div className="p-3 bg-emerald-100 border-2 border-emerald-700 text-xs font-bold text-emerald-900">
+            {liveRoomStatus}
+          </div>
+        )}
 
         {entryError && (
           <div className="p-3 bg-rose-100 border-2 border-rose-700 text-xs font-bold text-rose-900">

@@ -4,6 +4,64 @@ import { DEFAULT_ADMIN_TOKEN } from '../src/config/adminToken';
 
 /** Token admin efektif: env ADMIN_API_TOKEN meng-override nilai default. */
 export const ADMIN_TOKEN: string = process.env.ADMIN_API_TOKEN?.trim() || DEFAULT_ADMIN_TOKEN;
+const STUDENT_SESSION_SECRET =
+  process.env.STUDENT_SESSION_SECRET?.trim() || `${ADMIN_TOKEN}:student-session`;
+
+export interface StudentSessionClaims {
+  studentId: string;
+  className: string;
+  attendanceNo: number;
+  nis: string;
+  name: string;
+  expiresAt: number;
+}
+
+function studentSessionBase64(value: string): string {
+  return Buffer.from(value, 'utf8').toString('base64url');
+}
+
+export function createStudentSessionToken(claims: Omit<StudentSessionClaims, 'expiresAt'>): {
+  token: string;
+  expiresAt: number;
+} {
+  const expiresAt = Date.now() + 6 * 60 * 60 * 1000;
+  const payload = studentSessionBase64(
+    JSON.stringify({ ...claims, expiresAt })
+  );
+  const signature = crypto
+    .createHmac('sha256', STUDENT_SESSION_SECRET)
+    .update(payload)
+    .digest('base64url');
+  return { token: `${payload}.${signature}`, expiresAt };
+}
+
+export function verifyStudentSessionToken(token: string): StudentSessionClaims | null {
+  const [payload, signature, extra] = token.split('.');
+  if (!payload || !signature || extra) return null;
+  const expected = crypto
+    .createHmac('sha256', STUDENT_SESSION_SECRET)
+    .update(payload)
+    .digest('base64url');
+  if (!tokensMatch(signature, expected)) return null;
+  try {
+    const claims = JSON.parse(
+      Buffer.from(payload, 'base64url').toString('utf8')
+    ) as StudentSessionClaims;
+    if (!claims.expiresAt || claims.expiresAt < Date.now()) return null;
+    if (
+      typeof claims.studentId !== 'string' ||
+      typeof claims.className !== 'string' ||
+      typeof claims.nis !== 'string' ||
+      typeof claims.name !== 'string' ||
+      typeof claims.attendanceNo !== 'number'
+    ) {
+      return null;
+    }
+    return claims;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Perbandingan token yang tahan timing attack (panjang dicek secara konstan).

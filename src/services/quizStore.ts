@@ -739,9 +739,15 @@ export async function submitQuizAttemptToServer(
 
   // 3. Simpan ke /api/quizzes/submit di server
   try {
+    const session = typeof window !== 'undefined'
+      ? JSON.parse(localStorage.getItem('smpn1wedi_student_session_v1') || 'null')
+      : null;
     const res = await fetch('/api/quizzes/submit', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(session?.token ? { 'x-student-token': session.token } : {}),
+      },
       body: JSON.stringify({ submission }),
     });
     if (res.ok) {

@@ -39,7 +39,6 @@ import { StudentManagerView } from './components/StudentManagerView';
 import { GradeMappingView } from './components/GradeMappingView';
 import { AcademicCalculatorView } from './components/AcademicCalculatorView';
 import { SpreadsheetIframeView } from './components/SpreadsheetIframeView';
-import { StudentCheckView } from './components/StudentCheckView';
 import { SubstituteTaskView } from './components/SubstituteTaskView';
 import { MasterSubstituteTaskView } from './components/MasterSubstituteTaskView';
 import { TaskSubmissionModal } from './components/TaskSubmissionModal';
@@ -51,14 +50,17 @@ import { StudentQuizView } from './components/StudentQuizView';
 import { MasterQuizManagerView } from './components/MasterQuizManagerView';
 import { ExcelLabStudentWorkspace } from './components/excel/ExcelLabStudentWorkspace';
 import { ExcelLabMasterView } from './components/excel/ExcelLabMasterView';
-import { Kelas7HubView } from './components/Kelas7HubView';
 import { MateriView } from './components/MateriView';
 import { PraktekView } from './components/praktek/PraktekView';
+import { StudentLoginView } from './components/StudentLoginView';
+import { StudentBottomNav } from './components/StudentBottomNav';
+import { StudentHomeView } from './components/StudentHomeView';
+import { getStudentSession, getStudentGrade } from './services/studentSession';
 import {
   Bell,
   X,
 } from 'lucide-react';
-import { Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { TabId, getTabFromPath, isPublicTab, resolveTabPath } from './routes/navigation';
 
 
@@ -807,7 +809,7 @@ export default function App() {
         )}
 
         {/* Scrollable Dashboard Canvas */}
-        <main className="flex-1 overflow-y-auto p-3.5 sm:p-5">
+        <main className="flex-1 overflow-y-auto p-3.5 sm:p-5 pb-24 md:pb-5">
           <div className="max-w-7xl mx-auto space-y-4">
             {/* Compact Session Countdown Banner for Master Sub-Views (Grades, Calculator, Students, Tasks, Spreadsheet) */}
             {!isPublicTab(activeTab) && activeTab !== 'master' && (
@@ -828,6 +830,25 @@ export default function App() {
               <Route
                 path="/"
                 element={
+                  <StudentHomeView
+                    onNavigateMateri={() => {
+                      const session = getStudentSession();
+                      const grade = session ? getStudentGrade(session.student.className) : null;
+                      handleNavigate('materi', `/materi${grade ? `?grade=${grade}` : ''}`);
+                    }}
+                    onNavigatePraktek={() => handleOpenPraktek()}
+                    onNavigateKuis={() => handleNavigate('kuis', '/kuis')}
+                    onNavigateNilai={() => {
+                      handleNavigate('student_login', '/login-siswa');
+                    }}
+                    onNavigateProfile={() => handleNavigate('student_login', '/login-siswa')}
+                  />
+                }
+              />
+
+              <Route
+                path="/materi"
+                element={
                   <MateriView
                     onNavigatePraktek={handleOpenPraktek}
                   />
@@ -846,8 +867,8 @@ export default function App() {
                       initialView={new URLSearchParams(location.search).get('view')}
                       onNavigateMateri={() => handleNavigate('materi', '/')}
                       onNavigateHome={() => handleNavigate('showcase', '/arsip-karya')}
-                      onNavigateCek={() => handleNavigate('cek', '/cek')}
-                      onNavigateKelas7={() => handleNavigate('kelas7', '/kelas7')}
+                      onNavigateCek={() => handleNavigate('student_login', '/login-siswa')}
+                      onNavigateKelas7={() => handleNavigate('student_login', '/login-siswa')}
                     />
                   }
                 />
@@ -868,42 +889,22 @@ export default function App() {
                 />
               ))}
 
-              {['/cek', '/check', '/login-siswa'].map((p) => (
-                <Route
-                  key={p}
-                  path={p}
-                  element={
-                    <StudentCheckView
-                      key="cek-kelas8"
-                      gradeLevel="8"
-                      students={students}
-                      spreadsheetId={spreadsheetId}
-                      spreadsheetUrl={spreadsheetUrl}
-                      onNavigateHome={() => handleNavigate('showcase', '/arsip-karya')}
-                      onNavigatePengganti={() => handleNavigate('pengganti', '/pengganti')}
-                      onNavigateKelas7={() => handleNavigate('kelas7', '/kelas7')}
-                      onNavigateExcel={() => handleNavigate('praktek', '/praktek?tool=excel')}
-                    />
-                  }
-                />
-              ))}
+              <Route
+                path="/login-siswa"
+                element={
+                  <StudentLoginView
+                    onLoginSuccess={() => undefined}
+                    onNavigateHome={() => handleNavigate('materi', '/')}
+                    onNavigateQuiz={() => handleNavigate('kuis', '/kuis')}
+                  />
+                }
+              />
 
-              {/* Portal Kelas 7 (cek nilai & tugas) */}
+              {['/cek', '/check'].map((p) => (
+                <Route key={p} path={p} element={<Navigate to="/login-siswa?grade=8" replace />} />
+              ))}
               {['/kelas7', '/kelas-7', '/cek-kelas7', '/cek7'].map((p) => (
-                <Route
-                  key={p}
-                  path={p}
-                  element={
-                    <Kelas7HubView
-                      students={students}
-                      spreadsheetId={spreadsheetId}
-                      spreadsheetUrl={spreadsheetUrl}
-                      onNavigateHome={() => handleNavigate('showcase', '/arsip-karya')}
-                      onNavigateCek={() => handleNavigate('cek', '/cek')}
-                      onNavigateMateri={() => handleNavigate('materi', '/')}
-                    />
-                  }
-                />
+                <Route key={p} path={p} element={<Navigate to="/login-siswa?grade=7" replace />} />
               ))}
 
               {['/kuis', '/quiz', '/ujian'].map((p) => (
@@ -914,7 +915,7 @@ export default function App() {
                     <StudentQuizView
                       onNavigateHome={() => handleNavigate('showcase', '/arsip-karya')}
                       onNavigateCek={(gl) =>
-                        handleNavigate(gl === '7' ? 'kelas7' : 'cek', gl === '7' ? '/kelas7' : '/cek')
+                        handleNavigate('student_login', '/login-siswa')
                       }
                     />
                   }
@@ -933,7 +934,7 @@ export default function App() {
                       token={token}
                       onLogin={handleGoogleLogin}
                       onNavigateShowcase={() => handleNavigate('showcase', '/arsip-karya')}
-                      onNavigateCek={() => handleNavigate('cek', '/cek')}
+                      onNavigateCek={() => handleNavigate('student_login', '/login-siswa')}
                       onNotifySubmission={(sName, cName, aNo) => {
                         triggerNewTaskAlert(
                           'Tugas Pengganti Masuk!',
@@ -1117,7 +1118,7 @@ export default function App() {
                 />
               ))}
 
-              {/* Fallback: halaman tidak dikenal -> beranda Materi (tautan lama seperti /materi?grade=7 ikut terbuka) */}
+              {/* Fallback: halaman lama tetap membuka katalog Materi */}
               <Route
                 path="*"
                 element={
@@ -1129,6 +1130,12 @@ export default function App() {
             </Routes>
           </div>
         </main>
+        {isPublicTab(activeTab) && (
+          <StudentBottomNav
+            activeTab={activeTab}
+            onNavigate={handleNavigate}
+          />
+        )}
       </div>
 
       {/* Task Submission Modal */}

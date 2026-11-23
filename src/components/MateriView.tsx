@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { Kelas7Semester1View } from './materi/Kelas7Semester1View';
 import { Kelas8KkaSemester1View } from './materi/Kelas8KkaSemester1View';
+import { getStudentSession, getStudentGrade } from '../services/studentSession';
 
 interface MateriViewProps {
   /**
@@ -31,13 +32,20 @@ interface MateriViewProps {
   onNavigatePraktek?: (tool?: string, view?: string) => void;
 }
 
-export const MateriView: React.FC<MateriViewProps> = ({ onNavigatePraktek }) => {
+export const MateriView: React.FC<MateriViewProps> = ({
+  onNavigatePraktek,
+}) => {
   // Read grade from URL parameter if present (?grade=7 or ?grade=8)
   const [selectedGrade, setSelectedGrade] = useState<'7' | '8'>(() => {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
       const g = params.get('grade') || params.get('kelas');
       if (g === '8' || g === 'kelas8') return '8';
+      if (g === '7' || g === 'kelas7') return '7';
+      const session = getStudentSession();
+      if (session) {
+        return getStudentGrade(session.student.className) || '7';
+      }
     }
     return '7';
   });

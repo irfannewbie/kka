@@ -71,7 +71,9 @@ export const Header: React.FC<HeaderProps> = ({
     activeTab !== 'kuis' &&
     activeTab !== 'excel' &&
     activeTab !== 'materi' &&
-    activeTab !== 'praktek';
+    activeTab !== 'praktek' &&
+    activeTab !== 'student_login' &&
+    activeTab !== 'student_home';
   const isCekMode = activeTab === 'cek';
   const isKelas7Mode = activeTab === 'kelas7';
   const isPenggantiMode = activeTab === 'pengganti';

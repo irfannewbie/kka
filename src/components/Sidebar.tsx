@@ -156,33 +156,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <span className="text-[10px] text-blue-300 font-mono-code">/</span>
           </button>
 
-          <button
-            onClick={() => {
-              onNavigate('cek', '/cek');
-              onCloseMobile();
-            }}
-            className="w-full flex items-center justify-between px-3 py-2 text-xs font-mono-code font-bold bg-[#2e59e6]/20 hover:bg-[#2e59e6] hover:text-white text-blue-300 border border-blue-500/30 transition-all cursor-pointer"
-          >
-            <span className="flex items-center gap-1.5">
-              <CheckSquare className="h-3 w-3 text-blue-400" />
-              <span>PORTAL CEK KELAS 8</span>
-            </span>
-            <span className="text-[10px] text-blue-300 font-mono-code">/cek</span>
-          </button>
-
-          <button
-            onClick={() => {
-              onNavigate('kelas7', '/kelas7');
-              onCloseMobile();
-            }}
-            className="w-full flex items-center justify-between px-3 py-2 text-xs font-mono-code font-bold bg-[#107c41]/25 hover:bg-[#107c41] hover:text-white text-emerald-300 border border-emerald-500/40 transition-all cursor-pointer shadow-[2px_2px_0px_#000]"
-          >
-            <span className="flex items-center gap-1.5">
-              <GraduationCap className="h-3 w-3 text-emerald-400" />
-              <span>CEK NILAI KELAS 7</span>
-            </span>
-            <span className="text-[10px] text-emerald-300 font-mono-code">/kelas7</span>
-          </button>
 
           <button
             onClick={() => {

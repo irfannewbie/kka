@@ -23,6 +23,7 @@ export const DATA_DIR = path.join(__dirname, '..', 'data');
 const DB_FILE = path.join(DATA_DIR, 'calculator-master-db.json');
 const QUIZ_DB_FILE = path.join(DATA_DIR, 'quizzes-db.json');
 const EXCEL_LAB_DB_FILE = path.join(DATA_DIR, 'excel-lab-db.json');
+const LIVE_ROOM_DB_FILE = path.join(DATA_DIR, 'live-quiz-rooms-db.json');
 
 export { getDatasetShortKey, DEFAULT_LEARNING_DATASETS };
 export type {
@@ -94,6 +95,33 @@ export interface QuizDatabaseSchema {
   submissions: QuizAttemptSubmission[];
 }
 
+export interface LiveQuizParticipant {
+  studentId: string;
+  studentName: string;
+  nis: string;
+  className: string;
+  attendanceNo: number;
+  status: 'joined' | 'playing' | 'finished';
+  score: number;
+  progress: number;
+  joinedAt: string;
+  updatedAt: string;
+}
+
+export interface LiveQuizRoom {
+  roomCode: string;
+  quizId: string;
+  quizTitle: string;
+  targetClass: string;
+  status: 'waiting' | 'playing' | 'finished';
+  createdAt: string;
+  participants: LiveQuizParticipant[];
+}
+
+export interface LiveQuizRoomDatabaseSchema {
+  rooms: LiveQuizRoom[];
+}
+
 export function readQuizDb(): QuizDatabaseSchema {
   ensureDataDir();
   const parsed = readJsonFile<Partial<QuizDatabaseSchema>>(QUIZ_DB_FILE, {});
@@ -108,6 +136,18 @@ export function readQuizDb(): QuizDatabaseSchema {
 
 export function writeQuizDb(data: QuizDatabaseSchema): void {
   writeJsonFile(QUIZ_DB_FILE, data);
+}
+
+export function readLiveQuizRoomDb(): LiveQuizRoomDatabaseSchema {
+  ensureDataDir();
+  const parsed = readJsonFile<Partial<LiveQuizRoomDatabaseSchema>>(LIVE_ROOM_DB_FILE, {});
+  return {
+    rooms: Array.isArray(parsed?.rooms) ? parsed.rooms : [],
+  };
+}
+
+export function writeLiveQuizRoomDb(data: LiveQuizRoomDatabaseSchema): void {
+  writeJsonFile(LIVE_ROOM_DB_FILE, data);
 }
 
 // ---------------------------------------------------------------------------

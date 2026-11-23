@@ -1,4 +1,5 @@
 import type { Express, Request, Response } from 'express';
+import crypto from 'crypto';
 import {
   readMasterDb,
   writeMasterDb,
@@ -6,6 +7,8 @@ import {
   writeQuizDb,
   readExcelLabDb,
   writeExcelLabDb,
+  readLiveQuizRoomDb,
+  writeLiveQuizRoomDb,
   getDatasetShortKey,
   DEFAULT_LEARNING_DATASETS,
   MasterModeARecord,
@@ -19,8 +22,11 @@ import {
   createRateLimiter,
   missingFields,
   requireAdminToken,
+  createStudentSessionToken,
+  verifyStudentSessionToken,
 } from './security';
 import { syncQuizSubmissionToGoogleSheet } from './googleSheets';
+import { ALL_STUDENTS_DATABASE } from '../src/data/studentsAll';
 
 /**
  * Mode latihan (id baru `latihan`, id lama `practice`) tidak boleh mengubah
@@ -28,6 +34,17 @@ import { syncQuizSubmissionToGoogleSheet } from './googleSheets';
  */
 function isPracticeModeId(mode: unknown): boolean {
   return mode === 'latihan' || mode === 'practice';
+}
+
+function normalizeServerClass(value: unknown): string {
+  const normalized = String(value || '')
+    .trim()
+    .toUpperCase()
+    .replace(/^KELAS\s*/i, '')
+    .replace(/^VII\s*/i, '7')
+    .replace(/^VIII\s*/i, '8')
+    .replace(/[^0-9A-Z]/g, '');
+  return normalized ? `Kelas ${normalized}` : '';
 }
 
 interface StoredCalculatorDatasetBody {
@@ -61,6 +78,220 @@ export function registerApiRoutes(app: Express): void {
   // Kesehatan server (dipakai untuk pengecekan deploy/monitoring)
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({ success: true, status: 'ok', adminTokenConfigured: Boolean(ADMIN_TOKEN) });
+  });
+
+  // Login siswa memakai roster resmi, Nomor Absen, dan NIPD.
+  app.post('/api/students/login', submitLimiter, (req: Request, res: Response) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const className = normalizeServerClass(body.className);
+    const attendanceNo = asFiniteNumber(body.attendanceNo);
+    const nipd = asBoundedString(body.nipd, 32)?.trim() || '';
+
+    if (!className || attendanceNo === null || !nipd) {
+      res.status(400).json({
+        success: false,
+        message: 'Kelas, nomor absen, dan NIPD wajib diisi.',
+      });
+      return;
+    }
+
+    const student = ALL_STUDENTS_DATABASE.find((item) => {
+      if (item.status !== 'Aktif') return false;
+      if (normalizeServerClass(item.className) !== className) return false;
+      if (Number(item.attendanceNo) !== Number(attendanceNo)) return false;
+      return String(item.nis).trim() === nipd;
+    });
+
+    if (!student) {
+      res.status(401).json({
+        success: false,
+        message: 'Kombinasi kelas, nomor absen, dan NIPD tidak cocok.',
+      });
+      return;
+    }
+
+    const session = createStudentSessionToken({
+      studentId: student.id,
+      className,
+      attendanceNo: Number(student.attendanceNo),
+      nis: student.nis,
+      name: student.name,
+    });
+
+    res.json({
+      success: true,
+      token: session.token,
+      expiresAt: session.expiresAt,
+      student,
+    });
+  });
+
+  // ================================ RUANG KUIS LIVE ================================
+  app.post('/api/quiz-rooms', requireAdminToken, (req: Request, res: Response) => {
+    const { quizId, targetClass } = (req.body || {}) as Record<string, unknown>;
+    if (typeof quizId !== 'string' || !quizId.trim()) {
+      res.status(400).json({ success: false, message: 'Quiz ID wajib diisi.' });
+      return;
+    }
+
+    const qdb = readQuizDb();
+    const quiz = qdb.quizzes.find((item) => item.id === quizId);
+    if (!quiz) {
+      res.status(404).json({ success: false, message: 'Kuis tidak ditemukan.' });
+      return;
+    }
+
+    const roomDb = readLiveQuizRoomDb();
+    let roomCode = '';
+    do {
+      roomCode = String(crypto.randomInt(100000, 1000000));
+    } while (roomDb.rooms.some((room) => room.roomCode === roomCode));
+
+    const room = {
+      roomCode,
+      quizId: quiz.id,
+      quizTitle: quiz.title,
+      targetClass:
+        typeof targetClass === 'string' && targetClass.trim()
+          ? normalizeServerClass(targetClass)
+          : 'Semua Kelas',
+      status: 'waiting' as const,
+      createdAt: new Date().toISOString(),
+      participants: [],
+    };
+    roomDb.rooms.unshift(room);
+    writeLiveQuizRoomDb(roomDb);
+    res.json({ success: true, room });
+  });
+
+  app.get('/api/quiz-rooms/:roomCode', (req: Request, res: Response) => {
+    const roomCode = String(req.params.roomCode || '');
+    if (!/^\d{6}$/.test(roomCode)) {
+      res.status(400).json({ success: false, message: 'Kode ruangan tidak valid.' });
+      return;
+    }
+    const roomDb = readLiveQuizRoomDb();
+    const room = roomDb.rooms.find((item) => item.roomCode === roomCode);
+    if (!room) {
+      res.status(404).json({ success: false, message: 'Ruangan tidak ditemukan.' });
+      return;
+    }
+    res.json({ success: true, room });
+  });
+
+  app.post('/api/quiz-rooms/:roomCode/join', submitLimiter, (req: Request, res: Response) => {
+    const roomCode = String(req.params.roomCode || '');
+    const studentToken = req.header('x-student-token') || '';
+    const claims = verifyStudentSessionToken(studentToken);
+    if (!claims) {
+      res.status(401).json({ success: false, message: 'Login siswa tidak valid atau kedaluwarsa.' });
+      return;
+    }
+
+    const roomDb = readLiveQuizRoomDb();
+    const roomIndex = roomDb.rooms.findIndex((item) => item.roomCode === roomCode);
+    if (roomIndex < 0) {
+      res.status(404).json({ success: false, message: 'Ruangan tidak ditemukan.' });
+      return;
+    }
+    const room = roomDb.rooms[roomIndex];
+    if (
+      room.targetClass !== 'Semua Kelas' &&
+      normalizeServerClass(room.targetClass) !== normalizeServerClass(claims.className)
+    ) {
+      res.status(403).json({ success: false, message: 'Ruangan ini bukan untuk kelas Anda.' });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const participantIndex = room.participants.findIndex(
+      (participant) => participant.studentId === claims.studentId
+    );
+    if (participantIndex >= 0) {
+      room.participants[participantIndex] = {
+        ...room.participants[participantIndex],
+        status: room.status === 'finished' ? 'finished' : 'joined',
+        updatedAt: now,
+      };
+    } else {
+      room.participants.push({
+        studentId: claims.studentId,
+        studentName: claims.name,
+        nis: claims.nis,
+        className: claims.className,
+        attendanceNo: claims.attendanceNo,
+        status: 'joined',
+        score: 0,
+        progress: 0,
+        joinedAt: now,
+        updatedAt: now,
+      });
+    }
+    roomDb.rooms[roomIndex] = room;
+    writeLiveQuizRoomDb(roomDb);
+    res.json({ success: true, room });
+  });
+
+  app.post('/api/quiz-rooms/:roomCode/status', (req: Request, res: Response) => {
+    const roomCode = String(req.params.roomCode || '');
+    const studentToken = req.header('x-student-token') || '';
+    const claims = verifyStudentSessionToken(studentToken);
+    if (!claims) {
+      res.status(401).json({ success: false, message: 'Login siswa tidak valid.' });
+      return;
+    }
+
+    const body = (req.body || {}) as Record<string, unknown>;
+    const score = asFiniteNumber(body.score);
+    const progress = asFiniteNumber(body.progress);
+    if (score === null || progress === null) {
+      res.status(400).json({ success: false, message: 'Data progres tidak valid.' });
+      return;
+    }
+
+    const roomDb = readLiveQuizRoomDb();
+    const roomIndex = roomDb.rooms.findIndex((item) => item.roomCode === roomCode);
+    if (roomIndex < 0) {
+      res.status(404).json({ success: false, message: 'Ruangan tidak ditemukan.' });
+      return;
+    }
+    const room = roomDb.rooms[roomIndex];
+    const participantIndex = room.participants.findIndex(
+      (participant) => participant.studentId === claims.studentId
+    );
+    if (participantIndex < 0) {
+      res.status(403).json({ success: false, message: 'Siswa belum bergabung ke ruangan.' });
+      return;
+    }
+
+    room.participants[participantIndex] = {
+      ...room.participants[participantIndex],
+      status: body.status === 'finished' ? 'finished' : 'playing',
+      score: Math.max(0, Math.min(100, score)),
+      progress: Math.max(0, Math.min(100, progress)),
+      updatedAt: new Date().toISOString(),
+    };
+    roomDb.rooms[roomIndex] = room;
+    writeLiveQuizRoomDb(roomDb);
+    res.json({ success: true, participant: room.participants[participantIndex] });
+  });
+
+  app.post('/api/quiz-rooms/:roomCode/control', requireAdminToken, (req: Request, res: Response) => {
+    const roomCode = String(req.params.roomCode || '');
+    const status = (req.body || {}).status;
+    if (!['waiting', 'playing', 'finished'].includes(status)) {
+      res.status(400).json({ success: false, message: 'Status ruangan tidak valid.' });
+      return;
+    }
+    const roomDb = readLiveQuizRoomDb();
+    const roomIndex = roomDb.rooms.findIndex((item) => item.roomCode === roomCode);
+    if (roomIndex < 0) {
+      res.status(404).json({ success: false, message: 'Ruangan tidak ditemukan.' });
+      return;
+    }
+    roomDb.rooms[roomIndex].status = status;
+    writeLiveQuizRoomDb(roomDb);
+    res.json({ success: true, room: roomDb.rooms[roomIndex] });
   });
 
   // =========================================================================
@@ -208,6 +439,21 @@ export function registerApiRoutes(app: Express): void {
   // 7. POST submit pengerjaan kuis siswa & sinkron otomatis ke database Kalkulator Akademik
   app.post('/api/quizzes/submit', submitLimiter, async (req: Request, res: Response) => {
     const raw = (req.body || {}).submission as Record<string, unknown> | undefined;
+    const studentToken = req.header('x-student-token') || '';
+    const claims = studentToken ? verifyStudentSessionToken(studentToken) : null;
+    if (studentToken && !claims) {
+      res.status(401).json({
+        success: false,
+        message: 'Sesi login siswa tidak valid atau kedaluwarsa.',
+      });
+      return;
+    }
+    if (raw && claims) {
+      raw.className = claims.className;
+      raw.attendanceNo = claims.attendanceNo;
+      raw.studentName = claims.name;
+      raw.nis = claims.nis;
+    }
     const missing = missingFields(raw, ['quizId', 'className', 'attendanceNo', 'studentName']);
     const finalScore = raw ? asFiniteNumber(raw.finalScore) : null;
     if (!raw || missing.length > 0 || finalScore === null) {

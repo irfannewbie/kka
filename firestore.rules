@@ -30,8 +30,7 @@ service cloud.firestore {
           'irfannewbie7@gmail.com',
           'irfandwi.hs@gmail.com',
           'admin@ifkka.com'
-        ]
-        && request.auth.token.email_verified == true;
+        ];
     }
 
     // Bentuk dokumen kuis minimal yang diizinkan masuk.

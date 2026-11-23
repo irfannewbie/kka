@@ -56,6 +56,7 @@ import {
   CALCULATOR_BREAKDOWN_SHEET_NAME,
 } from '../services/sheetsService';
 import { playNotificationChime } from '../services/sound';
+import { adminFetch } from '../config/adminToken';
 
 interface MasterQuizManagerViewProps {
   spreadsheetId: string;
@@ -88,6 +89,12 @@ export const MasterQuizManagerView: React.FC<MasterQuizManagerViewProps> = ({
   // Selected quiz for Editing / Live Arena / Filtering Submissions
   const [selectedQuizId, setSelectedQuizId] = useState<string>('quiz-kka-kelas8-main');
   const [filterClass, setFilterClass] = useState<string>('ALL');
+  const [liveRoom, setLiveRoom] = useState<{
+    roomCode: string;
+    status: 'waiting' | 'playing' | 'finished';
+    participants: Array<{ studentName: string; attendanceNo: number; score: number; progress: number; status: string }>;
+  } | null>(null);
+  const [isCreatingLiveRoom, setIsCreatingLiveRoom] = useState(false);
 
   // Bulk Paste Question Importer State
   const [bulkPasteText, setBulkPasteText] = useState<string>('');
@@ -154,6 +161,14 @@ export const MasterQuizManagerView: React.FC<MasterQuizManagerViewProps> = ({
       setSettingsDraft(getQuizSettings(selectedQuiz));
     }
   }, [selectedQuizId, selectedQuiz]);
+
+  useEffect(() => {
+    if (!liveRoom) return;
+    const interval = setInterval(() => {
+      void refreshLiveRoom(liveRoom.roomCode);
+    }, 3000);
+    return () => clearInterval(interval);
+  }, [liveRoom?.roomCode]);
 
   // Create a brand new quiz package
   const handleCreateNewQuiz = async () => {
@@ -241,6 +256,69 @@ export const MasterQuizManagerView: React.FC<MasterQuizManagerViewProps> = ({
         next.isActive ? 'AKTIF dan dapat dikerjakan siswa' : 'NONAKTIF'
       }.`
     );
+  };
+
+  const refreshLiveRoom = async (roomCode: string) => {
+    try {
+      const response = await fetch(`/api/quiz-rooms/${roomCode}`);
+      const json = await response.json();
+      if (response.ok && json.room) setLiveRoom(json.room);
+    } catch {
+      // Room monitoring is optional if server is temporarily unavailable.
+    }
+  };
+
+  const handleCreateLiveRoom = async () => {
+    if (!selectedQuiz) return;
+    setIsCreatingLiveRoom(true);
+    try {
+      const response = await adminFetch('/api/quiz-rooms', {
+        method: 'POST',
+        body: JSON.stringify({
+          quizId: selectedQuiz.id,
+          targetClass: filterClass === 'ALL' ? 'Semua Kelas' : filterClass,
+        }),
+      });
+      const json = await response.json();
+      if (!response.ok || !json.room) {
+        throw new Error(json.message || 'Gagal membuat ruangan live.');
+      }
+      setLiveRoom(json.room);
+      onShowAlert?.(
+        'Ruangan Live Dibuat',
+        `Kode ruangan ${json.room.roomCode}. Bagikan kode ini kepada siswa.`
+      );
+    } catch (error) {
+      onShowAlert?.(
+        'Gagal Membuat Ruangan',
+        error instanceof Error ? error.message : 'Coba lagi beberapa saat.'
+      );
+    } finally {
+      setIsCreatingLiveRoom(false);
+    }
+  };
+
+  const handleControlLiveRoom = async (
+    status: 'waiting' | 'playing' | 'finished'
+  ) => {
+    if (!liveRoom) return;
+    try {
+      const response = await adminFetch(`/api/quiz-rooms/${liveRoom.roomCode}/control`, {
+        method: 'POST',
+        body: JSON.stringify({ status }),
+      });
+      const json = await response.json();
+      if (!response.ok || !json.room) {
+        throw new Error(json.message || 'Gagal mengubah status ruangan.');
+      }
+      setLiveRoom(json.room);
+      await refreshLiveRoom(liveRoom.roomCode);
+    } catch (error) {
+      onShowAlert?.(
+        'Gagal Mengubah Ruangan',
+        error instanceof Error ? error.message : 'Coba lagi beberapa saat.'
+      );
+    }
   };
 
   // Simpan konfigurasi mode + pengaturan kuis untuk kuis terpilih.
@@ -605,7 +683,7 @@ export const MasterQuizManagerView: React.FC<MasterQuizManagerViewProps> = ({
               Studio Kuis Interaktif, Mini-Lab Koding & Live Arena
             </h1>
             <p className="font-mono-code text-xs text-slate-600 mt-1 max-w-3xl">
-              Buat kuis Pilihan Ganda, Menjodohkan, Susun Algoritma (Parsons Puzzle), Tebak Output Kode, dan Uraian. Nilai siswa otomatis masuk ke Kalkulator Akademik & halaman /cek.
+              Buat kuis Pilihan Ganda, Menjodohkan, Susun Algoritma (Parsons Puzzle), Tebak Output Kode, dan Uraian. Nilai siswa otomatis masuk ke Kalkulator Akademik & Profil Siswa.
             </p>
           </div>
 
@@ -1469,6 +1547,91 @@ export const MasterQuizManagerView: React.FC<MasterQuizManagerViewProps> = ({
               </div>
             </div>
 
+            <div className="mt-4 pt-4 border-t border-white/20 grid grid-cols-1 lg:grid-cols-12 gap-4">
+              <div className="lg:col-span-12 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="text-[10px] font-bold uppercase tracking-widest text-emerald-300">
+                    RUANGAN LIVE SISWA
+                  </div>
+                  {liveRoom ? (
+                    <div className="mt-1 flex items-baseline gap-3">
+                      <span className="text-3xl font-black tracking-[0.25em] text-white">
+                        {liveRoom.roomCode}
+                      </span>
+                      <span className="text-[10px] font-bold uppercase text-slate-300">
+                        {liveRoom.status === 'waiting'
+                          ? 'Menunggu siswa'
+                          : liveRoom.status === 'playing'
+                            ? 'Sedang berjalan'
+                            : 'Selesai'}
+                        {' · '}{liveRoom.participants.length} peserta
+                      </span>
+                    </div>
+                  ) : (
+                    <p className="mt-1 text-xs text-slate-300">
+                      Buat kode 6 digit untuk siswa bergabung dan dipantau langsung.
+                    </p>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={handleCreateLiveRoom}
+                    disabled={isCreatingLiveRoom}
+                    className="px-4 py-2 text-xs font-bold bg-emerald-500 hover:bg-emerald-400 text-[#1a1a1a] border border-white disabled:opacity-50"
+                  >
+                    {isCreatingLiveRoom ? 'MEMBUAT...' : 'BUAT RUANGAN'}
+                  </button>
+                  {liveRoom && liveRoom.status === 'waiting' && (
+                    <button
+                      type="button"
+                      onClick={() => void handleControlLiveRoom('playing')}
+                      className="px-4 py-2 text-xs font-bold bg-amber-400 hover:bg-amber-300 text-[#1a1a1a] border border-white"
+                    >
+                      MULAI UNTUK SEMUA
+                    </button>
+                  )}
+                  {liveRoom && liveRoom.status === 'playing' && (
+                    <button
+                      type="button"
+                      onClick={() => void handleControlLiveRoom('finished')}
+                      className="px-4 py-2 text-xs font-bold bg-rose-500 hover:bg-rose-400 text-white border border-white"
+                    >
+                      AKHIRI RUANGAN
+                    </button>
+                  )}
+                  {liveRoom && (
+                    <button
+                      type="button"
+                      onClick={() => void refreshLiveRoom(liveRoom.roomCode)}
+                      className="px-3 py-2 text-xs font-bold bg-white/10 hover:bg-white/20 text-white border border-white"
+                    >
+                      REFRESH
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {liveRoom && liveRoom.participants.length > 0 && (
+                <div className="lg:col-span-12 max-h-44 overflow-auto border border-white/20">
+                  {liveRoom.participants
+                    .slice()
+                    .sort((a, b) => b.progress - a.progress || b.score - a.score)
+                    .map((participant) => (
+                      <div
+                        key={`${participant.attendanceNo}-${participant.studentName}`}
+                        className="grid grid-cols-4 gap-2 px-3 py-2 border-b border-white/10 text-xs"
+                      >
+                        <span>{participant.attendanceNo}. {participant.studentName}</span>
+                        <span>{participant.status}</span>
+                        <span>{participant.progress}% progres</span>
+                        <span>{participant.score} nilai</span>
+                      </div>
+                    ))}
+                </div>
+              )}
+            </div>
+
             {/* MODE & PENGATURAN KUIS — ditetapkan guru, siswa hanya join */}
             <div className="mt-4 pt-4 border-t border-white/20 grid grid-cols-1 lg:grid-cols-12 gap-4">
               <div className="lg:col-span-7">
@@ -1809,7 +1972,7 @@ export const MasterQuizManagerView: React.FC<MasterQuizManagerViewProps> = ({
                 REKAPITULASI HASIL KUIS SISWA & LOG PENGAWASAN ANTI-CHEAT
               </h3>
               <p className="text-[10px] text-slate-300 mt-0.5">
-                Rincian Benar PG, Menjodohkan, dan Skor Uraian otomatis terhubung dengan Kalkulator Akademik & Halaman /cek.
+                Rincian Benar PG, Menjodohkan, dan Skor Uraian otomatis terhubung dengan Kalkulator Akademik & Profil Siswa.
               </p>
             </div>
 

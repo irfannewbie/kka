@@ -28,7 +28,9 @@ export type TabId =
   | 'excel'
   | 'master_excel'
   | 'materi'
-  | 'praktek';
+  | 'praktek'
+  | 'student_login'
+  | 'student_home';
 
 export type TaskType = 'individu' | 'kelompok';
 
