@@ -80,6 +80,64 @@ export function registerApiRoutes(app: Express): void {
     res.json({ success: true, status: 'ok', adminTokenConfigured: Boolean(ADMIN_TOKEN) });
   });
 
+  // Proxy CRUD Apps Script untuk admin agar email admin bisa dipakai lintas perangkat.
+  app.post('/api/apps-script/crud', requireAdminToken, async (req: Request, res: Response) => {
+    const allowedAdminEmails = new Set([
+      'irfannewbie7@gmail.com',
+      'irfandwi.hs@gmail.com',
+      'admin@ifkka.com',
+    ]);
+    const body = (req.body || {}) as Record<string, unknown>;
+    const adminEmail = asBoundedString(body.adminEmail, 200)?.trim().toLowerCase() || '';
+    const action = asBoundedString(body.action, 30);
+    const appsScriptUrl =
+      process.env.APPS_SCRIPT_URL?.trim() ||
+      process.env.VITE_APPS_SCRIPT_URL?.trim() ||
+      '';
+
+    if (!allowedAdminEmails.has(adminEmail)) {
+      res.status(403).json({ success: false, message: 'Email admin tidak diizinkan.' });
+      return;
+    }
+    if (!['createRow', 'readRows', 'updateRow', 'deleteRow'].includes(action || '')) {
+      res.status(400).json({ success: false, message: 'Aksi CRUD tidak valid.' });
+      return;
+    }
+    if (!appsScriptUrl.startsWith('https://')) {
+      res.status(503).json({ success: false, message: 'APPS_SCRIPT_URL belum dikonfigurasi.' });
+      return;
+    }
+
+    try {
+      const response = await fetch(appsScriptUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          ...body,
+          adminEmail,
+          action,
+          spreadsheetId: asBoundedString(body.spreadsheetId, 128) || '',
+        }),
+      });
+      const text = await response.text();
+      let json: Record<string, unknown> = {};
+      try {
+        json = JSON.parse(text);
+      } catch {
+        json = { status: response.ok ? 'success' : 'error', message: text };
+      }
+      res.status(response.ok ? 200 : response.status).json({
+        success: response.ok && json.status === 'success',
+        ...json,
+      });
+    } catch (error: any) {
+      res.status(502).json({
+        success: false,
+        message: error?.message || 'Gagal terhubung ke Google Apps Script.',
+      });
+    }
+  });
+
   // Login siswa memakai roster resmi, Nomor Absen, dan NIPD.
   app.post('/api/students/login', submitLimiter, (req: Request, res: Response) => {
     const body = (req.body || {}) as Record<string, unknown>;

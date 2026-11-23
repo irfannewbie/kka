@@ -31,74 +31,137 @@ interface AutoSyncConfigModalProps {
   onSuccessSync?: () => void;
 }
 
-const APPS_SCRIPT_CODE = `function doPost(e) {
+const APPS_SCRIPT_CODE = `const ADMIN_EMAILS = [
+  'irfannewbie7@gmail.com',
+  'irfandwi.hs@gmail.com',
+  'admin@ifkka.com'
+];
+
+function jsonResponse(payload) {
+  return ContentService
+    .createTextOutput(JSON.stringify(payload))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+function normalizeEmail(email) {
+  return String(email || '').trim().toLowerCase();
+}
+
+function isAdminEmail(email) {
+  return ADMIN_EMAILS.indexOf(normalizeEmail(email)) !== -1;
+}
+
+function getOrCreateSheet(ss, sheetName, headers) {
+  var sheet = ss.getSheetByName(sheetName);
+  if (!sheet) {
+    sheet = ss.insertSheet(sheetName);
+  }
+  if (headers && headers.length > 0 && sheet.getLastRow() === 0) {
+    sheet.appendRow(headers);
+  }
+  return sheet;
+}
+
+function doPost(e) {
   try {
-    var rawData = e.postData.contents;
-    var data = JSON.parse(rawData);
+    var data = JSON.parse(e.postData.contents || '{}');
+    var action = data.action || 'submitSubstituteTask';
+    var ss = data.spreadsheetId
+      ? SpreadsheetApp.openById(data.spreadsheetId)
+      : SpreadsheetApp.getActiveSpreadsheet();
 
-    var ss = SpreadsheetApp.getActiveSpreadsheet();
-    var sheetName = data.sheetName || 'Pengganti KKA 2';
-    var sheet = ss.getSheetByName(sheetName);
-
-    // 1. Otomatis buat tab sheet jika belum ada di posisi PALING KANAN (setelah Tugas_Siswa)
-    if (!sheet) {
-      var totalSheets = ss.getNumSheets();
-      sheet = ss.insertSheet(sheetName, totalSheets);
-      sheet.appendRow([
-        'No',
-        'Waktu Pengumpulan',
-        'Nama Lengkap Siswa',
-        'Kelas',
-        'No. Absen',
-        'NIS / NIPD',
-        'Link Video YouTube',
-        'Catatan / Keterangan',
-        'Status'
+    if (action === 'testConnection') {
+      var testSheetName = data.sheetName || 'Pengganti KKA 2';
+      getOrCreateSheet(ss, testSheetName, [
+        'No', 'Waktu Pengumpulan', 'Nama Siswa', 'Kelas',
+        'No. Absen', 'NIS / NIPD', 'Link Video YouTube',
+        'Catatan / Judul', 'Status'
       ]);
-    } else {
-      // 2. Jika tab sheet sudah ada (misal di antara kelas), pindahkan ke posisi PALING KANAN
-      var totalSheets = ss.getNumSheets();
-      var currentIdx = sheet.getIndex(); // 1-based index
-      if (currentIdx !== totalSheets) {
-        ss.setActiveSheet(sheet);
-        ss.moveActiveSheet(totalSheets);
+      return jsonResponse({
+        status: 'success',
+        message: 'Koneksi berhasil! Tab ' + testSheetName + ' siap digunakan.'
+      });
+    }
+
+    var adminActions = ['createRow', 'readRows', 'updateRow', 'deleteRow'];
+    if (adminActions.indexOf(action) !== -1) {
+      if (!isAdminEmail(data.adminEmail)) {
+        return jsonResponse({
+          status: 'error',
+          message: 'Akses ditolak. Hanya email admin yang terdaftar yang dapat CRUD.'
+        });
       }
     }
 
-    // Jika ini pengujian koneksi dan posisi tab
-    if (data.action === 'testConnection') {
-      return ContentService.createTextOutput(JSON.stringify({
+    var sheetName = data.sheetName || 'Pengganti KKA 2';
+    var headers = data.headers || [
+      'No', 'Waktu Pengumpulan', 'Nama Siswa', 'Kelas',
+      'No. Absen', 'NIS / NIPD', 'Link Video YouTube',
+      'Catatan / Judul', 'Status'
+    ];
+    var sheet = getOrCreateSheet(ss, sheetName, headers);
+
+    if (action === 'createRow' || action === 'submitSubstituteTask') {
+      var values = data.rowValues || [
+        sheet.getLastRow(),
+        data.submittedAt || new Date().toLocaleString('id-ID'),
+        data.studentName || '-',
+        data.className || '-',
+        data.attendanceNo || '-',
+        data.nis || '-',
+        data.youtubeUrl || '-',
+        data.notes || '-',
+        data.status || 'Terkirim'
+      ];
+      sheet.appendRow(values);
+      return jsonResponse({
         status: 'success',
-        message: 'Koneksi berhasil! Tab Sheet "' + sheetName + '" telah diposisikan di sebelah paling kanan (setelah Tugas_Siswa).'
-      })).setMimeType(ContentService.MimeType.JSON);
+        message: 'Baris berhasil ditambahkan.',
+        rowIndex: sheet.getLastRow()
+      });
     }
 
-    var lastRow = Math.max(1, sheet.getLastRow());
-    var nextNo = lastRow;
+    if (action === 'readRows') {
+      var lastRow = sheet.getLastRow();
+      var lastColumn = sheet.getLastColumn();
+      var values = lastRow > 0
+        ? sheet.getRange(1, 1, lastRow, lastColumn).getDisplayValues()
+        : [];
+      return jsonResponse({ status: 'success', values: values });
+    }
 
-    // Tambahkan baris data pengumpulan siswa
-    sheet.appendRow([
-      nextNo,
-      data.submittedAt || new Date().toLocaleString('id-ID'),
-      data.studentName || '-',
-      data.className || '-',
-      data.attendanceNo || '-',
-      data.nis || '-',
-      data.youtubeUrl || '-',
-      data.notes || '-',
-      data.status || 'Terkirim'
-    ]);
+    if (action === 'updateRow') {
+      var updateRowIndex = Number(data.rowIndex);
+      if (!updateRowIndex || updateRowIndex < 2) {
+        return jsonResponse({ status: 'error', message: 'rowIndex baris data tidak valid.' });
+      }
+      if (!Array.isArray(data.rowValues)) {
+        return jsonResponse({ status: 'error', message: 'rowValues wajib berupa array.' });
+      }
+      sheet.getRange(updateRowIndex, 1, 1, data.rowValues.length).setValues([data.rowValues]);
+      return jsonResponse({
+        status: 'success',
+        message: 'Baris berhasil diperbarui.',
+        rowIndex: updateRowIndex
+      });
+    }
 
-    return ContentService.createTextOutput(JSON.stringify({
-      status: 'success',
-      message: 'Data ' + (data.studentName || '') + ' berhasil disimpan ke Google Spreadsheet'
-    })).setMimeType(ContentService.MimeType.JSON);
+    if (action === 'deleteRow') {
+      var deleteRowIndex = Number(data.rowIndex);
+      if (!deleteRowIndex || deleteRowIndex < 2 || deleteRowIndex > sheet.getMaxRows()) {
+        return jsonResponse({ status: 'error', message: 'rowIndex baris data tidak valid.' });
+      }
+      sheet.deleteRow(deleteRowIndex);
+      return jsonResponse({
+        status: 'success',
+        message: 'Baris berhasil dihapus.',
+        rowIndex: deleteRowIndex
+      });
+    }
 
+    return jsonResponse({ status: 'error', message: 'Aksi tidak dikenali.' });
   } catch (error) {
-    return ContentService.createTextOutput(JSON.stringify({
-      status: 'error',
-      message: error.toString()
-    })).setMimeType(ContentService.MimeType.JSON);
+    return jsonResponse({ status: 'error', message: String(error) });
   }
 }`;
 
@@ -400,6 +463,9 @@ export const AutoSyncConfigModal: React.FC<AutoSyncConfigModalProps> = ({
               </li>
               <li>
                 Ganti kode lama dengan kode baru di atas (sudah diatur agar tab otomatis dibuat dan diposisikan di <strong>sebelah paling kanan setelah Tugas_Siswa</strong>), lalu klik ikon <strong>Simpan (Save / Ctrl+S)</strong>.
+              </li>
+              <li>
+                Kode baru mengizinkan operasi CRUD bagi <strong>irfannewbie7@gmail.com</strong>, <strong>irfandwi.hs@gmail.com</strong>, dan <strong>admin@ifkka.com</strong>. Pastikan salah satu email tersebut dipilih sebagai akun admin aktif pada perangkat yang digunakan.
               </li>
               <li>
                 Klik <strong>Deploy (Terapkan)</strong> $\rightarrow$ <strong>Manage deployments (Kelola penerapan)</strong> $\rightarrow$ klik ikon pensil <strong>Edit</strong> $\rightarrow$ pada Versi pilih <strong>New version (Versi baru)</strong> $\rightarrow$ klik <strong>Deploy</strong>.

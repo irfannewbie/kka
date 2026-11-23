@@ -9,6 +9,7 @@ import {
   mergeSheetBreakdownsIntoLocalStore,
   MasterModeARecord,
 } from './calculatorMasterStore';
+import { adminFetch } from '../config/adminToken';
 
 export const DEFAULT_SPREADSHEET_ID = '1JgBhQhZujQp_pTk1jO4oZIY8Er1Y4NcF0CTKFrRVgI4';
 export const DEFAULT_SPREADSHEET_URL = `https://docs.google.com/spreadsheets/d/${DEFAULT_SPREADSHEET_ID}/edit?usp=sharing`;
@@ -2761,10 +2762,71 @@ export const SUBSTITUTE_TASK_HEADERS = [
   'Status',
 ];
 
+export function getActiveAdminEmail(): string {
+  if (typeof window === 'undefined') return '';
+  return (
+    localStorage.getItem('tugas_siswa_active_admin_email_v3') ||
+    'admin@ifkka.com'
+  ).trim().toLowerCase();
+}
+
 export const DEFAULT_APPS_SCRIPT_URL =
   (typeof import.meta !== 'undefined' && (import.meta as any).env && ((import.meta as any).env.VITE_APPS_SCRIPT_URL || (import.meta as any).env.VITE_GOOGLE_APPS_SCRIPT_URL)) ||
   (typeof window !== 'undefined' && localStorage.getItem('tugas_siswa_apps_script_url')) ||
   'https://script.google.com/macros/s/AKfycbxWyVWh9iHf4Rt2HOloutDTye9X89kK_PNzFnVIDIbXt76WQAd3nqkuCIniodsaJi9sew/exec';
+
+export async function appsScriptCrud(
+  appsScriptUrl: string,
+  spreadsheetId: string,
+  action: 'createRow' | 'readRows' | 'updateRow' | 'deleteRow',
+  options: {
+    sheetName: string;
+    headers?: string[];
+    rowIndex?: number;
+    rowValues?: unknown[];
+  }
+): Promise<{ success: boolean; message: string; values?: unknown[][]; rowIndex?: number }> {
+  if (!appsScriptUrl || !appsScriptUrl.startsWith('http')) {
+    return { success: false, message: 'URL Google Apps Script tidak valid.' };
+  }
+
+  const adminEmail = getActiveAdminEmail();
+  const allowedEmails = [
+    'irfannewbie7@gmail.com',
+    'irfandwi.hs@gmail.com',
+    'admin@ifkka.com',
+  ];
+  if (!allowedEmails.includes(adminEmail)) {
+    return { success: false, message: 'Email aktif bukan akun admin yang diizinkan.' };
+  }
+
+  try {
+    const response = await adminFetch('/api/apps-script/crud', {
+      method: 'POST',
+      body: JSON.stringify({
+        action,
+        adminEmail,
+        spreadsheetId,
+        sheetName: options.sheetName,
+        headers: options.headers,
+        rowIndex: options.rowIndex,
+        rowValues: options.rowValues,
+      }),
+    });
+    const json = await response.json();
+    return {
+      success: response.ok && (json.status === 'success' || json.status === 'ok'),
+      message: json.message || 'Operasi Apps Script selesai.',
+      values: Array.isArray(json.values) ? json.values : undefined,
+      rowIndex: typeof json.rowIndex === 'number' ? json.rowIndex : undefined,
+    };
+  } catch (error: any) {
+    return {
+      success: false,
+      message: error?.message || 'Gagal menjalankan operasi Apps Script.',
+    };
+  }
+}
 
 export async function testAppsScriptConnection(
   appsScriptUrl: string,
@@ -2782,6 +2844,7 @@ export async function testAppsScriptConnection(
   try {
     const payload = {
       action: 'testConnection',
+      adminEmail: getActiveAdminEmail(),
       spreadsheetId: targetSpreadsheetId,
       sheetName: SUBSTITUTE_TASK_SHEET_NAME,
       submittedAt: new Date().toLocaleString('id-ID'),
@@ -2867,6 +2930,7 @@ export async function syncSubstituteTaskToSheet(
     try {
       const payload = {
         action: 'submitSubstituteTask',
+        adminEmail: getActiveAdminEmail(),
         spreadsheetId: targetSpreadsheetId,
         sheetName: SUBSTITUTE_TASK_SHEET_NAME,
         submittedAt: submission.submittedAt,
