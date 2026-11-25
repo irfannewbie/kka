@@ -1,3 +1,5 @@
+import { isFormalCalculatorAssessment } from './calculatorMasterStore';
+
 /**
  * Katalog mode kuis lokal (reimplementasi gaya Wayground, tanpa koneksi premium).
  *
@@ -445,8 +447,9 @@ export function recommendMode(quiz?: {
   assessment?: string | null;
   useArcadeMode?: boolean | null;
 } | null): QuizModeId {
-  if (quiz?.isRemedialQuiz) return 'remedial';
-  const type = (quiz?.assessmentType || quiz?.assessment || '').toUpperCase();
+  const assessment = quiz?.assessmentType || quiz?.assessment || '';
+  const type = assessment.toUpperCase();
+  if (quiz?.isRemedialQuiz && isFormalCalculatorAssessment(assessment)) return 'remedial';
   if (type.includes('ASAS') || type.includes('ASTS') || type.includes('SUMATIF')) {
     return 'ujian';
   }

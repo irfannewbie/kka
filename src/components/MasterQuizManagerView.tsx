@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Plus,
   Trash2,
@@ -57,6 +57,11 @@ import {
 } from '../services/sheetsService';
 import { playNotificationChime } from '../services/sound';
 import { adminFetch } from '../config/adminToken';
+import {
+  CALCULATOR_ASSESSMENT_OPTIONS,
+  isFormalCalculatorAssessment,
+  type CalculatorAssessment,
+} from '../services/calculatorMasterStore';
 
 interface MasterQuizManagerViewProps {
   spreadsheetId: string;
@@ -76,6 +81,9 @@ export const MasterQuizManagerView: React.FC<MasterQuizManagerViewProps> = ({
   const [submissions, setSubmissions] = useState<QuizAttemptSubmission[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isSyncingSheet, setIsSyncingSheet] = useState<boolean>(false);
+  const quizSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingQuizSaveRef = useRef<InteractiveQuiz | null>(null);
+  const quizSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   // Sub-navigation inside Master Quiz Manager
   const [activeSubTab, setActiveSubTab] = useState<
@@ -144,15 +152,41 @@ export const MasterQuizManagerView: React.FC<MasterQuizManagerViewProps> = ({
 
   useEffect(() => {
     loadData(false);
+  }, []);
+
+  useEffect(() => {
+    if (activeSubTab !== 'submissions') return;
     const interval = setInterval(() => {
-      loadData(true);
+      void loadData(true);
     }, 6000);
     return () => clearInterval(interval);
-  }, []);
+  }, [activeSubTab]);
 
   const selectedQuiz = useMemo(
     () => quizzes.find((q) => q.id === selectedQuizId) || quizzes[0] || null,
     [quizzes, selectedQuizId]
+  );
+
+  const flushPendingQuizSave = () => {
+    if (quizSaveTimerRef.current) {
+      clearTimeout(quizSaveTimerRef.current);
+      quizSaveTimerRef.current = null;
+    }
+    const pending = pendingQuizSaveRef.current;
+    pendingQuizSaveRef.current = null;
+    if (pending) {
+      quizSaveQueueRef.current = quizSaveQueueRef.current.then(async () => {
+        await saveQuizToServer(pending);
+      });
+    }
+    return quizSaveQueueRef.current;
+  };
+
+  useEffect(
+    () => () => {
+      void flushPendingQuizSave();
+    },
+    []
   );
 
   useEffect(() => {
@@ -172,6 +206,7 @@ export const MasterQuizManagerView: React.FC<MasterQuizManagerViewProps> = ({
 
   // Create a brand new quiz package
   const handleCreateNewQuiz = async () => {
+    await flushPendingQuizSave();
     const randomPin = `KUIS${Math.floor(10 + Math.random() * 89)}`;
     const nowStr = new Date().toLocaleString('id-ID', {
       day: '2-digit',
@@ -242,11 +277,18 @@ export const MasterQuizManagerView: React.FC<MasterQuizManagerViewProps> = ({
         minute: '2-digit',
       }),
     };
-    const list = await saveQuizToServer(withTimestamp);
-    setQuizzes(list);
+    setQuizzes((current) =>
+      current.map((quiz) => (quiz.id === withTimestamp.id ? withTimestamp : quiz))
+    );
+    pendingQuizSaveRef.current = withTimestamp;
+    if (quizSaveTimerRef.current) clearTimeout(quizSaveTimerRef.current);
+    quizSaveTimerRef.current = setTimeout(() => {
+      void flushPendingQuizSave();
+    }, 650);
   };
 
   const handleToggleQuizActive = async (quiz: InteractiveQuiz) => {
+    await flushPendingQuizSave();
     const next = { ...quiz, isActive: !quiz.isActive };
     const list = await saveQuizToServer(next);
     setQuizzes(list);
@@ -328,6 +370,7 @@ export const MasterQuizManagerView: React.FC<MasterQuizManagerViewProps> = ({
     notify = true
   ) => {
     if (!selectedQuiz) return;
+    await flushPendingQuizSave();
     const next: InteractiveQuiz = {
       ...selectedQuiz,
       liveMode: modeId,
@@ -379,6 +422,7 @@ export const MasterQuizManagerView: React.FC<MasterQuizManagerViewProps> = ({
   };
 
   const handleDeleteQuiz = async (quiz: InteractiveQuiz) => {
+    await flushPendingQuizSave();
     if (quizzes.length <= 1) {
       onShowAlert?.('Tidak Dapat Menghapus', 'Minimal harus ada 1 paket kuis tersimpan.');
       return;
@@ -456,6 +500,7 @@ export const MasterQuizManagerView: React.FC<MasterQuizManagerViewProps> = ({
       ...selectedQuiz,
       questions: [...selectedQuiz.questions, newQ],
     });
+    await flushPendingQuizSave();
   };
 
   // Smart Bulk Question Parser (Copy-Paste from Word / Google Docs / Excel)
@@ -550,6 +595,7 @@ export const MasterQuizManagerView: React.FC<MasterQuizManagerViewProps> = ({
       ...selectedQuiz,
       questions: [...selectedQuiz.questions, ...parsedQuestions],
     });
+    await flushPendingQuizSave();
     setBulkPasteText('');
     setShowBulkImporter(false);
     onShowAlert?.(
@@ -843,7 +889,11 @@ export const MasterQuizManagerView: React.FC<MasterQuizManagerViewProps> = ({
                     <div>
                       <strong>Pengaturan Ujian:</strong> {quiz.durationMinutes} Menit · Maks{' '}
                       {quiz.maxTabSwitches}x Pindah Tab ·{' '}
-                      {quiz.isRemedialQuiz ? 'Mode Remedial (< KKTP)' : 'Mode Asesmen Utama'}
+                      {isFormalCalculatorAssessment(quiz.assessment)
+                        ? quiz.isRemedialQuiz
+                          ? 'Mode Remedial (< KKTP)'
+                          : 'Mode Asesmen Utama'
+                        : `Nilai ${quiz.assessment}`}
                     </div>
                     <div className="text-[#2e59e6] font-bold">
                       {quizSubs.length} Siswa Telah Mengerjakan
@@ -963,19 +1013,27 @@ export const MasterQuizManagerView: React.FC<MasterQuizManagerViewProps> = ({
                 </label>
                 <select
                   value={selectedQuiz.assessment}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const assessment = e.target.value as CalculatorAssessment;
                     handleUpdateSelectedQuiz({
                       ...selectedQuiz,
-                      assessment: e.target.value as any,
-                    })
-                  }
+                      assessment,
+                      isRemedialQuiz:
+                        isFormalCalculatorAssessment(assessment) &&
+                        selectedQuiz.isRemedialQuiz,
+                    });
+                  }}
                   className="w-full bg-white border-2 border-[#1a1a1a] px-2.5 py-2 text-xs font-bold text-[#1a1a1a]"
                 >
-                  <option value="ASTS Gasal">ASTS Gasal</option>
-                  <option value="ASAS Gasal">ASAS Gasal</option>
-                  <option value="ASTS Genap">ASTS Genap</option>
-                  <option value="ASAS Genap / ASASGN">ASAS Genap / ASASGN</option>
+                  {CALCULATOR_ASSESSMENT_OPTIONS.map((assessment) => (
+                    <option key={assessment} value={assessment}>
+                      {assessment}
+                    </option>
+                  ))}
                 </select>
+                <p className="text-[10px] text-slate-600">
+                  Mode Latihan masuk ke Latihan Soal; Kuis/Nilai Harian tersimpan terpisah per paket.
+                </p>
               </div>
             </div>
 
@@ -1050,19 +1108,25 @@ export const MasterQuizManagerView: React.FC<MasterQuizManagerViewProps> = ({
                 <label className="block text-[10px] font-bold text-slate-700">
                   JENIS NILAI MASUK:
                 </label>
-                <select
-                  value={selectedQuiz.isRemedialQuiz ? 'REMEDIAL' : 'UTAMA'}
-                  onChange={(e) =>
-                    handleUpdateSelectedQuiz({
-                      ...selectedQuiz,
-                      isRemedialQuiz: e.target.value === 'REMEDIAL',
-                    })
-                  }
-                  className="w-full bg-white border border-[#1a1a1a] px-2 py-1.5 text-xs font-bold"
-                >
-                  <option value="UTAMA">Nilai Utama (PG+MJ+Uraian)</option>
-                  <option value="REMEDIAL">Nilai Remedial (&lt; KKTP)</option>
-                </select>
+                {isFormalCalculatorAssessment(selectedQuiz.assessment) ? (
+                  <select
+                    value={selectedQuiz.isRemedialQuiz ? 'REMEDIAL' : 'UTAMA'}
+                    onChange={(e) =>
+                      handleUpdateSelectedQuiz({
+                        ...selectedQuiz,
+                        isRemedialQuiz: e.target.value === 'REMEDIAL',
+                      })
+                    }
+                    className="w-full bg-white border border-[#1a1a1a] px-2 py-1.5 text-xs font-bold"
+                  >
+                    <option value="UTAMA">Nilai Utama (PG+MJ+Uraian)</option>
+                    <option value="REMEDIAL">Nilai Remedial (&lt; KKTP)</option>
+                  </select>
+                ) : (
+                  <div className="min-h-[34px] border border-slate-300 bg-slate-100 px-2 py-1.5 text-[10px] font-semibold text-slate-700">
+                    Nilai masuk sebagai {selectedQuiz.assessment} per paket, tanpa mode remedial.
+                  </div>
+                )}
               </div>
 
               <div className="space-y-1">

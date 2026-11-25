@@ -27,10 +27,14 @@ import {
 } from './security';
 import { syncQuizSubmissionToGoogleSheet } from './googleSheets';
 import { ALL_STUDENTS_DATABASE } from '../src/data/studentsAll';
+import {
+  getCalculatorDatasetQuizId,
+  isFormalCalculatorAssessment,
+} from '../src/services/calculatorMasterStore';
 
 /**
- * Mode latihan (id baru `latihan`, id lama `practice`) tidak boleh mengubah
- * nilai akademik maupun dikirim ke Google Spreadsheet.
+ * Mode latihan tetap dicatat di Kalkulator Akademik, tetapi tidak dikirim ke
+ * Google Spreadsheet secara otomatis.
  */
 function isPracticeModeId(mode: unknown): boolean {
   return mode === 'latihan' || mode === 'practice';
@@ -462,9 +466,14 @@ export function registerApiRoutes(app: Express): void {
   // =========================================================================
 
   // 4. GET daftar kuis interaktif & seluruh hasil pengerjaan siswa
-  app.get('/api/quizzes', (_req: Request, res: Response) => {
+  app.get('/api/quizzes', (req: Request, res: Response) => {
     const qdb = readQuizDb();
-    res.json({ success: true, quizzes: qdb.quizzes, submissions: qdb.submissions });
+    const response = { success: true, quizzes: qdb.quizzes };
+    if (req.query.includeSubmissions !== 'false') {
+      res.json({ ...response, submissions: qdb.submissions });
+      return;
+    }
+    res.json(response);
   });
 
   // 5. POST simpan / update kuis interaktif (guru)
@@ -533,6 +542,9 @@ export function registerApiRoutes(app: Express): void {
       attendanceNo: asFiniteNumber(raw.attendanceNo) ?? 0,
       subject: asBoundedString(raw.subject, 100) ?? '',
       assessment: asBoundedString(raw.assessment, 100) ?? '',
+      isRemedial:
+        isFormalCalculatorAssessment(asBoundedString(raw.assessment, 100) ?? '') &&
+        raw.isRemedial === true,
       tokenPin: asBoundedString(raw.tokenPin, 32) ?? '',
       finalScore,
     } as Parameters<typeof writeQuizDb>[0]['submissions'][number];
@@ -549,15 +561,14 @@ export function registerApiRoutes(app: Express): void {
     qdb.submissions = [submission, ...filtered];
     writeQuizDb(qdb);
 
-    // Otomatis simpan juga ke calculator-master-db.json.
-    // Mode Practice hanya untuk latihan, jadi tidak boleh mengubah nilai akademik.
-    if (!isPracticeModeId(raw.mode)) {
-      try {
-        const masterDb = readMasterDb();
+    // Simpan tiap Latihan Soal/Kuis/Nilai Harian ke bucket paketnya sendiri.
+    try {
+      const masterDb = readMasterDb();
       const shortKey = getDatasetShortKey(
         submission.className,
         submission.subject || 'Informatika',
-        submission.assessment || 'ASTS Gasal'
+        submission.assessment || 'ASTS Gasal',
+        getCalculatorDatasetQuizId(submission.assessment, submission.quizId)
       );
       const existing = masterDb[shortKey] || {
         modeAData: {},
@@ -602,9 +613,8 @@ export function registerApiRoutes(app: Express): void {
       existing.updatedAt = new Date().toLocaleTimeString('id-ID');
       masterDb[shortKey] = existing;
       writeMasterDb(masterDb);
-      } catch (err) {
-        console.warn('Auto-sync quiz submission to masterDb warning:', err);
-      }
+    } catch (err) {
+      console.warn('Auto-sync quiz submission to masterDb warning:', err);
     }
 
     // Auto-sync ke Google Spreadsheet (Service Account) hanya jika diminta (syncToSheet true).

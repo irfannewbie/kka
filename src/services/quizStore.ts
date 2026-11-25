@@ -1,9 +1,12 @@
 import {
   loadLocalCalculatorDataset,
   saveCalculatorDatasetEverywhere,
+  getCalculatorDatasetQuizId,
+  isFormalCalculatorAssessment,
+  type CalculatorAssessment,
 } from './calculatorMasterStore';
 import { adminFetch } from '../config/adminToken';
-import { isPracticeMode, type AnyQuizModeId, type QuizSettings } from './quizModes';
+import { type AnyQuizModeId, type QuizSettings } from './quizModes';
 // Catatan: modul Firestore hanya diimpor secara dinamis di dalam fungsi async
 // agar SDK Firebase (khusus browser) tidak ikut ter-load saat server Node
 // mengimpor quizStore (mis. server/db.ts).
@@ -49,7 +52,7 @@ export interface InteractiveQuiz {
   gradeLevel: '7' | '8' | 'ALL';
   targetClasses: string[];
   subject: 'Informatika' | 'Koding';
-  assessment: 'ASTS Gasal' | 'ASAS Gasal' | 'ASTS Genap' | 'ASAS Genap / ASASGN';
+  assessment: CalculatorAssessment;
   isRemedialQuiz: boolean;
   scoringScaleMode: 'PROPORSIONAL_100' | 'JUMLAH_MENTAH';
   durationMinutes: number;
@@ -83,7 +86,7 @@ export interface QuizAttemptSubmission {
   studentName: string;
   nis: string;
   subject: 'Informatika' | 'Koding';
-  assessment: 'ASTS Gasal' | 'ASAS Gasal' | 'ASTS Genap' | 'ASAS Genap / ASASGN';
+  assessment: CalculatorAssessment;
   isRemedial: boolean;
   rawPGCorrect: number;
   rawPGTotal: number;
@@ -588,6 +591,24 @@ export async function fetchQuizzesAndSubmissionsFromServer(): Promise<{
   };
 }
 
+export async function fetchQuizzesFromServer(): Promise<InteractiveQuiz[]> {
+  try {
+    const res = await fetch('/api/quizzes?includeSubmissions=false');
+    if (res.ok) {
+      const json = await res.json();
+      if (Array.isArray(json.quizzes)) {
+        const quizzes =
+          json.quizzes.length > 0 ? (json.quizzes as InteractiveQuiz[]) : loadLocalQuizzes();
+        saveLocalQuizzes(quizzes);
+        return quizzes;
+      }
+    }
+  } catch {
+    // fallback to local
+  }
+  return loadLocalQuizzes();
+}
+
 export async function saveQuizToServer(quiz: InteractiveQuiz): Promise<InteractiveQuiz[]> {
   const current = loadLocalQuizzes();
   const existsIdx = current.findIndex((q) => q.id === quiz.id);
@@ -613,8 +634,12 @@ export async function saveQuizToServer(quiz: InteractiveQuiz): Promise<Interacti
     if (res.ok) {
       const json = await res.json();
       if (Array.isArray(json.quizzes)) {
-        saveLocalQuizzes(json.quizzes);
-        return json.quizzes;
+        const merged = new Map<string, InteractiveQuiz>();
+        json.quizzes.forEach((item: InteractiveQuiz) => merged.set(item.id, item));
+        loadLocalQuizzes().forEach((item) => merged.set(item.id, item));
+        const latestQuizzes = Array.from(merged.values());
+        saveLocalQuizzes(latestQuizzes);
+        return latestQuizzes;
       }
     }
   } catch {
@@ -657,11 +682,14 @@ export function applySubmissionToCalculatorMaster(sub: QuizAttemptSubmission): v
     ? sub.className
     : `Kelas ${sub.className}`;
   const attKey = String(sub.attendanceNo);
+  const quizId = getCalculatorDatasetQuizId(sub.assessment, sub.quizId);
+  const isRemedial = isFormalCalculatorAssessment(sub.assessment) && sub.isRemedial;
 
   const existingDataset = loadLocalCalculatorDataset(
     cleanClass,
     sub.subject,
-    sub.assessment
+    sub.assessment,
+    quizId
   );
   const prevRecord = existingDataset.modeAData[attKey] || {
     benarPG: null,
@@ -673,7 +701,7 @@ export function applySubmissionToCalculatorMaster(sub: QuizAttemptSubmission): v
 
   let updatedRecord: typeof prevRecord;
 
-  if (sub.isRemedial) {
+  if (isRemedial) {
     // Jika kuis remedial, isi nilai remedialScore (dan jika nilai utama masih kosong, isi juga rinciannya)
     updatedRecord = {
       benarPG: prevRecord.benarPG ?? sub.calcBenarPG,
@@ -692,19 +720,25 @@ export function applySubmissionToCalculatorMaster(sub: QuizAttemptSubmission): v
     };
   }
 
-  saveCalculatorDatasetEverywhere(cleanClass, sub.subject, sub.assessment, {
-    modeAData: {
-      ...existingDataset.modeAData,
-      [attKey]: updatedRecord,
+  saveCalculatorDatasetEverywhere(
+    cleanClass,
+    sub.subject,
+    sub.assessment,
+    {
+      modeAData: {
+        ...existingDataset.modeAData,
+        [attKey]: updatedRecord,
+      },
+      modeBData: existingDataset.modeBData || {},
+      standarData: {
+        ...(existingDataset.standarData || {}),
+        [attKey]: isRemedial
+          ? Math.max(existingDataset.standarData?.[attKey] ?? 0, sub.finalScore)
+          : sub.finalScore,
+      },
     },
-    modeBData: existingDataset.modeBData || {},
-    standarData: {
-      ...(existingDataset.standarData || {}),
-      [attKey]: sub.isRemedial
-        ? Math.max(existingDataset.standarData?.[attKey] ?? 0, sub.finalScore)
-        : sub.finalScore,
-    },
-  });
+    quizId
+  );
 }
 
 export async function submitQuizAttemptToServer(
@@ -731,11 +765,8 @@ export async function submitQuizAttemptToServer(
   const updated = [submission, ...filtered];
   saveLocalQuizSubmissions(updated);
 
-  // 2. Langsung masukkan ke Kalkulator Akademik (Local + Server /api/calculator-master).
-  // Mode Practice sengaja tidak masuk nilai akademik.
-  if (!isPracticeMode(submission.mode)) {
-    applySubmissionToCalculatorMaster(submission);
-  }
+  // Skor semua mode termasuk kategori Latihan Soal tersimpan di Kalkulator Akademik.
+  applySubmissionToCalculatorMaster(submission);
 
   // 3. Simpan ke /api/quizzes/submit di server
   try {

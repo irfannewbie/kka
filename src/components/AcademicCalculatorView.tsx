@@ -41,7 +41,14 @@ import {
   syncAllCalculatorMasterWithServer,
   getDatasetShortKey,
   getAllLocalCalculatorDatasets,
+  CALCULATOR_ASSESSMENT_OPTIONS,
+  isFormalCalculatorAssessment,
+  type CalculatorAssessment,
 } from '../services/calculatorMasterStore';
+import {
+  fetchQuizzesFromServer,
+  type InteractiveQuiz,
+} from '../services/quizStore';
 
 interface AcademicCalculatorViewProps {
   spreadsheetId: string;
@@ -53,43 +60,35 @@ interface AcademicCalculatorViewProps {
 
 export type SubjectOptionType = 'Informatika' | 'Koding';
 
-export type AssessmentOptionType =
-  | 'ASTS Gasal'
-  | 'ASAS Gasal'
-  | 'ASTS Genap'
-  | 'ASAS Genap / ASASGN';
+export type AssessmentOptionType = CalculatorAssessment;
 
 export const ASSESSMENT_OPTIONS: {
   id: AssessmentOptionType;
   label: string;
-  shortLabel: string;
-  semester: 'Gasal' | 'Genap';
 }[] = [
   {
     id: 'ASTS Gasal',
     label: '1. Asesmen Sumatif Tengah Semester Gasal (ASTS Gasal)',
-    shortLabel: 'ASTS Gasal',
-    semester: 'Gasal',
   },
   {
     id: 'ASAS Gasal',
     label: '2. Asesmen Sumatif Akhir Semester Gasal (ASAS Gasal)',
-    shortLabel: 'ASAS Gasal',
-    semester: 'Gasal',
   },
   {
     id: 'ASTS Genap',
     label: '3. Asesmen Sumatif Tengah Semester Genap (ASTS Genap)',
-    shortLabel: 'ASTS Genap',
-    semester: 'Genap',
   },
   {
     id: 'ASAS Genap / ASASGN',
     label: '4. Asesmen Sumatif Akhir Semester Genap (ASAS Genap / ASASGN)',
-    shortLabel: 'ASAS Genap / ASASGN',
-    semester: 'Genap',
   },
+  { id: 'Latihan Soal', label: 'Latihan Soal' },
+  { id: 'Kuis', label: 'Kuis' },
+  { id: 'Nilai Harian', label: 'Nilai Harian' },
 ];
+
+const isQuizSpecificAssessment = (assessment: AssessmentOptionType) =>
+  !isFormalCalculatorAssessment(assessment);
 
 export type CalculationMode = 'MODE_A' | 'MODE_B' | 'MODE_STANDAR';
 export type OutputFormatType = 'FORMAT_A' | 'FORMAT_B' | 'FORMAT_C';
@@ -114,9 +113,10 @@ const CALC_UI_STATE_KEY = 'smpn1wedi_calc_ui_state_v2';
 function loadStoredDataset(
   className: string,
   subject: SubjectOptionType,
-  assessment: AssessmentOptionType
+  assessment: AssessmentOptionType,
+  quizId?: string
 ) {
-  return loadLocalCalculatorDataset(className, subject, assessment);
+  return loadLocalCalculatorDataset(className, subject, assessment, quizId);
 }
 
 function saveStoredDataset(
@@ -127,9 +127,10 @@ function saveStoredDataset(
     modeAData: Record<string, ModeAStudentRecord>;
     modeBData: Record<string, ModeBStudentRecord>;
     standarData: Record<string, number | null>;
-  }
+  },
+  quizId?: string
 ): string {
-  return saveCalculatorDatasetEverywhere(className, subject, assessment, data);
+  return saveCalculatorDatasetEverywhere(className, subject, assessment, data, quizId);
 }
 
 // Helper: Check if a spreadsheet column title belongs to Koding (KKA) vs Informatika
@@ -182,6 +183,31 @@ export const AcademicCalculatorView: React.FC<AcademicCalculatorViewProps> = ({
   const [selectedAssessment, setSelectedAssessment] = useState<AssessmentOptionType>(
     savedUiState?.selectedAssessment || 'ASTS Gasal'
   );
+  const [selectedAssessmentQuizId, setSelectedAssessmentQuizId] = useState<string | null>(
+    savedUiState?.selectedAssessmentQuizId || null
+  );
+  const [quizAssessmentOptions, setQuizAssessmentOptions] = useState<InteractiveQuiz[]>([]);
+
+  useEffect(() => {
+    let isMounted = true;
+    void fetchQuizzesFromServer().then((quizzes) => {
+      if (!isMounted) return;
+      setQuizAssessmentOptions(
+        quizzes.filter(
+          (quiz) =>
+            isQuizSpecificAssessment(quiz.assessment) &&
+            CALCULATOR_ASSESSMENT_OPTIONS.includes(quiz.assessment)
+        )
+      );
+    });
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  const assessmentSelectionValue = selectedAssessmentQuizId
+    ? `QUIZ:${selectedAssessmentQuizId}`
+    : selectedAssessment;
 
   // Pilihan Tingkat & Kelas (Kelas 7E-7H & Kelas 8A-8H)
   const [selectedGrade, setSelectedGrade] = useState<'7' | '8'>(savedUiState?.selectedGrade || '8');
@@ -203,6 +229,7 @@ export const AcademicCalculatorView: React.FC<AcademicCalculatorViewProps> = ({
           tahunAjaran,
           kktp,
           selectedAssessment,
+          selectedAssessmentQuizId,
           selectedGrade,
           selectedClass,
           selectedSubject,
@@ -211,7 +238,15 @@ export const AcademicCalculatorView: React.FC<AcademicCalculatorViewProps> = ({
     } catch {
       // ignore
     }
-  }, [tahunAjaran, kktp, selectedAssessment, selectedGrade, selectedClass, selectedSubject]);
+  }, [
+    tahunAjaran,
+    kktp,
+    selectedAssessment,
+    selectedAssessmentQuizId,
+    selectedGrade,
+    selectedClass,
+    selectedSubject,
+  ]);
 
   // Pastikan jika tingkat Kelas 7 dipilih, mata pelajaran otomatis menjadi Informatika
   useEffect(() => {
@@ -240,7 +275,13 @@ export const AcademicCalculatorView: React.FC<AcademicCalculatorViewProps> = ({
 
   // State Data Siswa per Mode (Key: Nomor Absen string '1'..'32') - Dimuat awal dari localStorage
   const initialStored = useMemo(
-    () => loadStoredDataset(selectedClass, selectedSubject, selectedAssessment),
+    () =>
+      loadStoredDataset(
+        selectedClass,
+        selectedSubject,
+        selectedAssessment,
+        selectedAssessmentQuizId || undefined
+      ),
     []
   );
   const [modeAData, setModeAData] = useState<Record<string, ModeAStudentRecord>>(
@@ -291,6 +332,7 @@ export const AcademicCalculatorView: React.FC<AcademicCalculatorViewProps> = ({
     assessment: AssessmentOptionType,
     isGrade7: boolean
   ): DetectedColumnDetail | null => {
+    if (!isFormalCalculatorAssessment(assessment)) return null;
     const withScores = occupied.filter((c) => c.hasScores && c.scoreCount > 0);
     if (withScores.length === 0) return null;
 
@@ -495,6 +537,10 @@ export const AcademicCalculatorView: React.FC<AcademicCalculatorViewProps> = ({
     customColKey?: string,
     showNotification = true
   ) => {
+    if (!isFormalCalculatorAssessment(selectedAssessment)) {
+      setLastImportedInfo('Import spreadsheet hanya tersedia untuk asesmen formal.');
+      return;
+    }
     setIsImportingSheet(true);
     try {
       const res = await detectClassTaskColumns(spreadsheetId, selectedClass, token);
@@ -526,8 +572,18 @@ export const AcademicCalculatorView: React.FC<AcademicCalculatorViewProps> = ({
   // 3. Deteksi kolom Google Spreadsheet di latar belakang untuk melengkapi nilai akhir
   useEffect(() => {
     let isMounted = true;
-    const shortKey = getDatasetShortKey(selectedClass, selectedSubject, selectedAssessment);
-    const stored = loadStoredDataset(selectedClass, selectedSubject, selectedAssessment);
+    const shortKey = getDatasetShortKey(
+      selectedClass,
+      selectedSubject,
+      selectedAssessment,
+      selectedAssessmentQuizId || undefined
+    );
+    const stored = loadStoredDataset(
+      selectedClass,
+      selectedSubject,
+      selectedAssessment,
+      selectedAssessmentQuizId || undefined
+    );
     setModeAData(stored.modeAData || {});
     setModeBData(stored.modeBData || {});
     setStandarData(stored.standarData || {});
@@ -541,7 +597,12 @@ export const AcademicCalculatorView: React.FC<AcademicCalculatorViewProps> = ({
       if (!isMounted) return;
       const sheetMap = sheetBreakdowns?.[shortKey] || {};
       const serverDs = allServerDatasets?.[shortKey];
-      const latestLocal = loadStoredDataset(selectedClass, selectedSubject, selectedAssessment);
+      const latestLocal = loadStoredDataset(
+        selectedClass,
+        selectedSubject,
+        selectedAssessment,
+        selectedAssessmentQuizId || undefined
+      );
 
       setModeAData((prev) => ({
         ...sheetMap,
@@ -560,11 +621,20 @@ export const AcademicCalculatorView: React.FC<AcademicCalculatorViewProps> = ({
     });
 
     setSelectedImportColumn('AUTO');
-    handleImportFromSpreadsheet('AUTO', false);
+    if (isFormalCalculatorAssessment(selectedAssessment)) {
+      handleImportFromSpreadsheet('AUTO', false);
+    }
     return () => {
       isMounted = false;
     };
-  }, [selectedClass, selectedSubject, selectedAssessment, spreadsheetId, token]);
+  }, [
+    selectedClass,
+    selectedSubject,
+    selectedAssessment,
+    selectedAssessmentQuizId,
+    spreadsheetId,
+    token,
+  ]);
 
   // Otomatis sinkronkan seluruh data lokal ke Sheet Khusus 'Rincian_Kalkulator' saat token Google aktif pertama kali
   useEffect(() => {
@@ -710,11 +780,17 @@ export const AcademicCalculatorView: React.FC<AcademicCalculatorViewProps> = ({
       nextS = {};
       setStandarData({});
     }
-    const savedTime = saveStoredDataset(selectedClass, selectedSubject, selectedAssessment, {
-      modeAData: nextA,
-      modeBData: nextB,
-      standarData: nextS,
-    });
+    const savedTime = saveStoredDataset(
+      selectedClass,
+      selectedSubject,
+      selectedAssessment,
+      {
+        modeAData: nextA,
+        modeBData: nextB,
+        standarData: nextS,
+      },
+      selectedAssessmentQuizId || undefined
+    );
     setLastSavedAt(savedTime);
     setLastImportedInfo(null);
   };
@@ -762,16 +838,22 @@ export const AcademicCalculatorView: React.FC<AcademicCalculatorViewProps> = ({
         ...prev,
         [attNo]: updatedRecord,
       };
-      const savedTime = saveStoredDataset(selectedClass, selectedSubject, selectedAssessment, {
-        modeAData: next,
-        modeBData,
-        standarData,
-      });
+      const savedTime = saveStoredDataset(
+        selectedClass,
+        selectedSubject,
+        selectedAssessment,
+        {
+          modeAData: next,
+          modeBData,
+          standarData,
+        },
+        selectedAssessmentQuizId || undefined
+      );
       setLastSavedAt(savedTime);
       setAllDatasetsVersion((v) => v + 1);
 
       // Jika sudah login Google, otomatis jadwalkan penyimpanan ke sheet khusus 'Rincian_Kalkulator' (debounce 2 detik)
-      if (token) {
+      if (token && isFormalCalculatorAssessment(selectedAssessment)) {
         if (autoSyncTimerRef.current) {
           clearTimeout(autoSyncTimerRef.current);
         }
@@ -839,11 +921,17 @@ export const AcademicCalculatorView: React.FC<AcademicCalculatorViewProps> = ({
         ...prev,
         [attNo]: updatedRecord,
       };
-      const savedTime = saveStoredDataset(selectedClass, selectedSubject, selectedAssessment, {
-        modeAData,
-        modeBData: next,
-        standarData,
-      });
+      const savedTime = saveStoredDataset(
+        selectedClass,
+        selectedSubject,
+        selectedAssessment,
+        {
+          modeAData,
+          modeBData: next,
+          standarData,
+        },
+        selectedAssessmentQuizId || undefined
+      );
       setLastSavedAt(savedTime);
       return next;
     });
@@ -863,11 +951,17 @@ export const AcademicCalculatorView: React.FC<AcademicCalculatorViewProps> = ({
         ...prev,
         [attNo]: nextScore,
       };
-      const savedTime = saveStoredDataset(selectedClass, selectedSubject, selectedAssessment, {
-        modeAData,
-        modeBData,
-        standarData: next,
-      });
+      const savedTime = saveStoredDataset(
+        selectedClass,
+        selectedSubject,
+        selectedAssessment,
+        {
+          modeAData,
+          modeBData,
+          standarData: next,
+        },
+        selectedAssessmentQuizId || undefined
+      );
       setLastSavedAt(savedTime);
       return next;
     });
@@ -1071,7 +1165,12 @@ export const AcademicCalculatorView: React.FC<AcademicCalculatorViewProps> = ({
     }[] = [];
 
     GRADE_7_CLASSES.forEach((cls) => {
-      const shortKey = getDatasetShortKey(cls, 'Informatika', selectedAssessment);
+      const shortKey = getDatasetShortKey(
+        cls,
+        'Informatika',
+        selectedAssessment,
+        selectedAssessmentQuizId || undefined
+      );
       const mapA = allLocal[shortKey]?.modeAData || {};
       const filled = Object.values(mapA).filter(
         (r) => r && (r.benarPG !== null || r.benarMJ !== null || r.skorUraian !== null)
@@ -1088,7 +1187,12 @@ export const AcademicCalculatorView: React.FC<AcademicCalculatorViewProps> = ({
 
     GRADE_8_CLASSES.forEach((cls) => {
       (['Informatika', 'Koding'] as SubjectOptionType[]).forEach((subj) => {
-        const shortKey = getDatasetShortKey(cls, subj, selectedAssessment);
+        const shortKey = getDatasetShortKey(
+          cls,
+          subj,
+          selectedAssessment,
+          selectedAssessmentQuizId || undefined
+        );
         const mapA = allLocal[shortKey]?.modeAData || {};
         const filled = Object.values(mapA).filter(
           (r) => r && (r.benarPG !== null || r.benarMJ !== null || r.skorUraian !== null)
@@ -1105,7 +1209,7 @@ export const AcademicCalculatorView: React.FC<AcademicCalculatorViewProps> = ({
     });
 
     return items;
-  }, [selectedAssessment, modeAData, allDatasetsVersion]);
+  }, [selectedAssessment, selectedAssessmentQuizId, modeAData, allDatasetsVersion]);
 
   // Sinkronkan seluruh kelas sekaligus ke Sheet Khusus 'Rincian_Kalkulator'
   const handleSyncAllToBreakdownSheet = async () => {
@@ -1147,7 +1251,12 @@ export const AcademicCalculatorView: React.FC<AcademicCalculatorViewProps> = ({
     setIsImportingSheet(true);
     try {
       const allBreakdowns = await fetchCalculatorBreakdownFromSheet(spreadsheetId, true);
-      const shortKey = getDatasetShortKey(selectedClass, selectedSubject, selectedAssessment);
+      const shortKey = getDatasetShortKey(
+        selectedClass,
+        selectedSubject,
+        selectedAssessment,
+        selectedAssessmentQuizId || undefined
+      );
       const classMap = allBreakdowns[shortKey] || {};
       if (Object.keys(classMap).length > 0) {
         setModeAData((prev) => ({
@@ -1330,13 +1439,32 @@ export const AcademicCalculatorView: React.FC<AcademicCalculatorViewProps> = ({
               <span>PILIHAN EVALUASI / ASESMEN:</span>
             </label>
             <select
-              value={selectedAssessment}
-              onChange={(e) => setSelectedAssessment(e.target.value as AssessmentOptionType)}
+              value={assessmentSelectionValue}
+              onChange={(e) => {
+                const value = e.target.value;
+                if (value.startsWith('QUIZ:')) {
+                  const quiz = quizAssessmentOptions.find(
+                    (item) => item.id === value.slice('QUIZ:'.length)
+                  );
+                  if (quiz) {
+                    setSelectedAssessment(quiz.assessment);
+                    setSelectedAssessmentQuizId(quiz.id);
+                  }
+                  return;
+                }
+                setSelectedAssessment(value as AssessmentOptionType);
+                setSelectedAssessmentQuizId(null);
+              }}
               className="w-full bg-[#FAF8F5] border-2 border-[#1a1a1a] px-3 py-2.5 text-xs font-mono-code font-bold text-[#1a1a1a] shadow-[2px_2px_0px_#1a1a1a] focus:outline-hidden focus:ring-2 focus:ring-[#2e59e6] cursor-pointer"
             >
               {ASSESSMENT_OPTIONS.map((opt) => (
                 <option key={opt.id} value={opt.id}>
                   {opt.label}
+                </option>
+              ))}
+              {quizAssessmentOptions.map((quiz) => (
+                <option key={`quiz-${quiz.id}`} value={`QUIZ:${quiz.id}`}>
+                  {quiz.assessment} — {quiz.title}
                 </option>
               ))}
             </select>

@@ -23,26 +23,61 @@ export interface StoredCalculatorDataset {
   updatedAt: string;
 }
 
+export const CALCULATOR_ASSESSMENT_OPTIONS = [
+  'ASTS Gasal',
+  'ASAS Gasal',
+  'ASTS Genap',
+  'ASAS Genap / ASASGN',
+  'Latihan Soal',
+  'Kuis',
+  'Nilai Harian',
+] as const;
+
+export type CalculatorAssessment = (typeof CALCULATOR_ASSESSMENT_OPTIONS)[number];
+export const FORMAL_CALCULATOR_ASSESSMENTS = [
+  'ASTS Gasal',
+  'ASAS Gasal',
+  'ASTS Genap',
+  'ASAS Genap / ASASGN',
+] as const;
+export const QUIZ_SPECIFIC_ASSESSMENTS = ['Latihan Soal', 'Kuis', 'Nilai Harian'] as const;
+
+export function isFormalCalculatorAssessment(assessment: string): boolean {
+  return FORMAL_CALCULATOR_ASSESSMENTS.some((category) => category === assessment);
+}
+
+export function getCalculatorDatasetQuizId(
+  assessment: string,
+  quizId: string
+): string | undefined {
+  return QUIZ_SPECIFIC_ASSESSMENTS.some((category) => category === assessment)
+    ? quizId
+    : undefined;
+}
+
 export const CALC_STORAGE_PREFIX = 'smpn1wedi_calc_permanent_v2';
 
 export function getDatasetShortKey(
   className: string,
   subject: string = 'Informatika',
-  assessment: string = 'ASTS Gasal'
+  assessment: string = 'ASTS Gasal',
+  quizId?: string
 ): string {
   const rawClass = className.replace(/^Kelas\s*/i, '').trim().toUpperCase();
   const cleanClass = `KELAS_${rawClass}`;
   const cleanSubj = subject.trim().toUpperCase();
   const cleanAssess = assessment.replace(/[^a-zA-Z0-9]/g, '_').toUpperCase();
-  return `${cleanClass}_${cleanSubj}_${cleanAssess}`;
+  const cleanQuizId = quizId ? `_${quizId.replace(/[^a-zA-Z0-9]/g, '_').toUpperCase()}` : '';
+  return `${cleanClass}_${cleanSubj}_${cleanAssess}${cleanQuizId}`;
 }
 
 export function getFullStorageKey(
   className: string,
   subject: string = 'Informatika',
-  assessment: string = 'ASTS Gasal'
+  assessment: string = 'ASTS Gasal',
+  quizId?: string
 ): string {
-  return `${CALC_STORAGE_PREFIX}_${getDatasetShortKey(className, subject, assessment)}`;
+  return `${CALC_STORAGE_PREFIX}_${getDatasetShortKey(className, subject, assessment, quizId)}`;
 }
 
 // Hanya simpan/gunakan record Mode A yang benar-benar diinput di Kalkulator Master (isManual === true)
@@ -97,9 +132,10 @@ export function sanitizeManualModeAData(
 export function loadLocalCalculatorDataset(
   className: string,
   subject: string = 'Informatika',
-  assessment: string = 'ASTS Gasal'
+  assessment: string = 'ASTS Gasal',
+  quizId?: string
 ): StoredCalculatorDataset {
-  const shortKey = getDatasetShortKey(className, subject, assessment);
+  const shortKey = getDatasetShortKey(className, subject, assessment, quizId);
   const fullKey = `${CALC_STORAGE_PREFIX}_${shortKey}`;
   const seedForKey = INITIAL_CALCULATOR_MASTER_SEED[shortKey];
 
@@ -132,9 +168,10 @@ export function saveCalculatorDatasetEverywhere(
     modeAData: Record<string, MasterModeARecord>;
     modeBData: Record<string, MasterModeBRecord>;
     standarData: Record<string, number | null>;
-  }
+  },
+  quizId?: string
 ): string {
-  const shortKey = getDatasetShortKey(className, subject, assessment);
+  const shortKey = getDatasetShortKey(className, subject, assessment, quizId);
   const fullKey = `${CALC_STORAGE_PREFIX}_${shortKey}`;
   const seedForKey = INITIAL_CALCULATOR_MASTER_SEED[shortKey];
 

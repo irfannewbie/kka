@@ -31,6 +31,7 @@ import {
   fetchQuizzesAndSubmissionsFromServer,
   submitQuizAttemptToServer,
 } from '../services/quizStore';
+import { isFormalCalculatorAssessment } from '../services/calculatorMasterStore';
 import {
   POWER_UP_DEFINITIONS,
   QUIZ_TEAMS,
@@ -430,7 +431,7 @@ export const StudentQuizView: React.FC<StudentQuizViewProps> = ({
     }
 
     // Check if student already submitted this quiz.
-    // Mode latihan tetap boleh diulang karena tidak masuk nilai akademik.
+    // Mode latihan tetap boleh diulang; hasil tiap kuis tetap tercatat terpisah.
     const existingAttempt = submissions.find(
       (s) =>
         s.quizId === foundQuiz.id &&
@@ -783,8 +784,9 @@ export const StudentQuizView: React.FC<StudentQuizViewProps> = ({
         studentName: currentStudent.name,
         nis: currentStudent.nis,
         subject: activeQuiz.subject,
-        assessment: activeQuiz.assessment,
-        isRemedial: activeQuiz.isRemedialQuiz,
+        assessment: practiceActive ? 'Latihan Soal' : activeQuiz.assessment,
+        isRemedial:
+          isFormalCalculatorAssessment(activeQuiz.assessment) && activeQuiz.isRemedialQuiz,
         rawPGCorrect,
         rawPGTotal,
         rawMatchingCorrect,
@@ -815,7 +817,7 @@ export const StudentQuizView: React.FC<StudentQuizViewProps> = ({
           hour: '2-digit',
           minute: '2-digit',
         }),
-        syncedToCalculator: !practiceActive,
+        syncedToCalculator: true,
         mode: activeMode,
         teamId: teamActive ? myTeam.id : undefined,
         teamName: teamActive ? myTeam.name : undefined,
@@ -829,14 +831,6 @@ export const StudentQuizView: React.FC<StudentQuizViewProps> = ({
         strikeCount,
         shieldCount,
       };
-
-      // Mode latihan tidak masuk server/Kalkulator Akademik.
-      if (practiceActive) {
-        setCompletedSubmission(submissionPayload);
-        setIsExamRunning(false);
-        playNotificationChime();
-        return;
-      }
 
       const res = await submitQuizAttemptToServer(submissionPayload);
       setSubmissions(res.submissions);
@@ -2134,7 +2128,7 @@ export const StudentQuizView: React.FC<StudentQuizViewProps> = ({
                   }`}
                 >
                   {isPracticeResult
-                    ? 'LATIHAN · TIDAK MASUK NILAI'
+                    ? 'LATIHAN · TERCATAT DI KALKULATOR'
                     : 'TERSIMPAN · MASUK KALKULATOR AKADEMIK'}
                 </span>
                 {isTeamResult && completedSubmission.teamName && (
@@ -2153,7 +2147,7 @@ export const StudentQuizView: React.FC<StudentQuizViewProps> = ({
               <p className="font-mono-code text-[11px] text-slate-500 mt-1">
                 {completedMode.tagline}
                 {isPracticeResult
-                  ? ' Mode latihan boleh diulang dan tidak mengubah nilai akademik.'
+                  ? ' Mode latihan boleh diulang; hasil tersimpan pada kategori Latihan Soal.'
                   : isFormalResult
                   ? ' Mode formal: poin arena dan bonus kecepatan tidak dipakai.'
                   : ''}
@@ -2162,7 +2156,11 @@ export const StudentQuizView: React.FC<StudentQuizViewProps> = ({
 
             <div className="bg-[#1a1a1a] text-white border-2 border-[#1a1a1a] px-6 py-4 text-center font-mono-code shadow-[3px_3px_0px_#2e59e6]">
               <div className="text-[10px] font-bold text-amber-300 uppercase">
-                {completedSubmission.isRemedial ? 'NILAI REMEDIAL' : 'TOTAL NILAI AKADEMIK'}
+                {completedSubmission.isRemedial
+                  ? 'NILAI REMEDIAL'
+                  : isPracticeResult
+                  ? 'NILAI LATIHAN'
+                  : 'TOTAL NILAI AKADEMIK'}
               </div>
               <div className="text-4xl font-black tabular-nums mt-0.5">
                 {completedSubmission.finalScore}
@@ -2626,6 +2624,8 @@ export const StudentQuizView: React.FC<StudentQuizViewProps> = ({
                 );
               const quizModeDef = getQuizMode(quiz.liveMode);
               const hasFinalAttempt = Boolean(alreadyDone) && !isPracticeMode(quiz.liveMode);
+              const isRemedialQuiz =
+                isFormalCalculatorAssessment(quiz.assessment) && quiz.isRemedialQuiz;
               const quizArcadeActive = getQuizSettings(quiz).arcade;
 
               return (
@@ -2652,7 +2652,7 @@ export const StudentQuizView: React.FC<StudentQuizViewProps> = ({
                           ARCADE GAME
                         </span>
                       )}
-                      {quiz.isRemedialQuiz && (
+                      {isRemedialQuiz && (
                         <span className="px-2 py-0.5 bg-amber-300 text-[#1a1a1a] text-[10px] font-black uppercase">
                           REMEDIAL
                         </span>
@@ -2677,7 +2677,7 @@ export const StudentQuizView: React.FC<StudentQuizViewProps> = ({
                       className={`w-full py-2.5 px-4 text-xs font-black border-2 border-[#1a1a1a] shadow-[2px_2px_0px_#1a1a1a] cursor-pointer flex items-center justify-center gap-1.5 ${
                         hasFinalAttempt
                           ? 'bg-emerald-100 text-emerald-950 hover:bg-emerald-200'
-                          : quiz.isRemedialQuiz
+                          : isRemedialQuiz
                           ? 'bg-amber-400 hover:bg-amber-300 text-[#1a1a1a]'
                           : 'bg-[#2e59e6] hover:bg-blue-700 text-white'
                       }`}
@@ -2692,7 +2692,7 @@ export const StudentQuizView: React.FC<StudentQuizViewProps> = ({
                           ? `LIHAT HASIL SAYA (NILAI: ${alreadyDone?.finalScore ?? 0})`
                           : quizModeDef.id === 'kertas'
                           ? 'BUKA LEMBAR KERTAS'
-                          : quiz.isRemedialQuiz
+                          : isRemedialQuiz
                           ? `KERJAKAN REMEDIAL • ${quizModeDef.shortName.toUpperCase()}`
                           : `GABUNG & KERJAKAN • ${quizModeDef.shortName.toUpperCase()}`}
                       </span>

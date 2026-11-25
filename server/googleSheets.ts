@@ -69,8 +69,23 @@ function getServiceAccountAuth() {
   return jwtClient;
 }
 
-function getKodeData(className: string, subject: string, assessment: string) {
+function getKodeData(
+  className: string,
+  subject: string,
+  assessment: string,
+  quizId?: string
+) {
   const subjectCode = subject?.toLowerCase().includes('koding') ? 'KKA' : 'INF';
+  const assessmentType = assessment.trim().toLowerCase();
+  if (
+    quizId &&
+    ['latihan soal', 'kuis', 'nilai harian'].includes(assessmentType)
+  ) {
+    const categoryCode = assessmentType.replace(/\s+/g, '_').toUpperCase();
+    const cleanQuizId = quizId.replace(/[^a-zA-Z0-9]/g, '_').toUpperCase();
+    const cls = className.replace(/\s+/g, '').toUpperCase();
+    return `${subjectCode}-${cls}-${categoryCode}-${cleanQuizId}`;
+  }
   const asmCode = assessment?.toLowerCase().includes('genap') ? 'GN' : 'GS';
   const cls = className.replace(/\s+/g, '').toUpperCase();
   return `${subjectCode}-${cls}-${asmCode}`;
@@ -156,7 +171,7 @@ export async function syncQuizSubmissionToGoogleSheet(submission: QuizSubmission
     const className = submission.className;
     const subject = submission.subject || 'Informatika';
     const assessment = submission.assessment || 'ASTS Gasal';
-    const kodeData = getKodeData(className, subject, assessment);
+    const kodeData = getKodeData(className, subject, assessment, submission.quizId);
     const absen = sanitizeNumber(submission.attendanceNo);
     const nipd = '';
     const nama = submission.studentName || '';
