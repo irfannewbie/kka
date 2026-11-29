@@ -26,7 +26,10 @@ import {
   verifyStudentSessionToken,
 } from './security';
 import { syncQuizSubmissionToGoogleSheet } from './googleSheets';
-import { ALL_STUDENTS_DATABASE } from '../src/data/studentsAll';
+import {
+  findStudentForLogin,
+  normalizeStudentClassName,
+} from './studentLogin';
 import {
   getCalculatorDatasetQuizId,
   isFormalCalculatorAssessment,
@@ -40,16 +43,7 @@ function isPracticeModeId(mode: unknown): boolean {
   return mode === 'latihan' || mode === 'practice';
 }
 
-function normalizeServerClass(value: unknown): string {
-  const normalized = String(value || '')
-    .trim()
-    .toUpperCase()
-    .replace(/^KELAS\s*/i, '')
-    .replace(/^VII\s*/i, '7')
-    .replace(/^VIII\s*/i, '8')
-    .replace(/[^0-9A-Z]/g, '');
-  return normalized ? `Kelas ${normalized}` : '';
-}
+const normalizeServerClass = normalizeStudentClassName;
 
 interface StoredCalculatorDatasetBody {
   modeAData?: Record<string, MasterModeARecord>;
@@ -157,12 +151,7 @@ export function registerApiRoutes(app: Express): void {
       return;
     }
 
-    const student = ALL_STUDENTS_DATABASE.find((item) => {
-      if (item.status !== 'Aktif') return false;
-      if (normalizeServerClass(item.className) !== className) return false;
-      if (Number(item.attendanceNo) !== Number(attendanceNo)) return false;
-      return String(item.nis).trim() === nipd;
-    });
+    const student = findStudentForLogin(className, attendanceNo, nipd);
 
     if (!student) {
       res.status(401).json({

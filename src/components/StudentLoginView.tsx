@@ -20,7 +20,6 @@ import {
   getStudentsByClass,
 } from '../data/studentsAll';
 import {
-  findStudentLogin,
   normalizeClassName,
   saveStudentSession,
   getStudentSession,
@@ -75,13 +74,6 @@ export const StudentLoginView: React.FC<StudentLoginViewProps> = ({
     setIsLoading(true);
 
     try {
-      const clientMatch = findStudentLogin(className, attendanceNo, nipd);
-      if (!clientMatch) {
-        throw new Error(
-          'Kombinasi kelas, nomor absen, dan NIPD tidak cocok. Periksa kembali data Anda.'
-        );
-      }
-
       const response = await fetch('/api/students/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -92,7 +84,27 @@ export const StudentLoginView: React.FC<StudentLoginViewProps> = ({
         }),
       });
 
-      const result = await response.json();
+      const contentType = response.headers.get('content-type') || '';
+      if (!contentType.toLowerCase().includes('json')) {
+        throw new Error(
+          'Layanan login siswa belum tersedia. Muat ulang halaman beberapa saat lagi atau hubungi guru.'
+        );
+      }
+
+      let result: {
+        success?: boolean;
+        message?: string;
+        student?: StudentSession['student'];
+        token?: string;
+        expiresAt?: number;
+      };
+      try {
+        result = await response.json();
+      } catch {
+        throw new Error(
+          'Server login mengirim respons yang tidak valid. Coba lagi beberapa saat atau hubungi guru.'
+        );
+      }
       if (!response.ok || !result.success || !result.student || !result.token) {
         throw new Error(result.message || 'Gagal masuk. Silakan coba lagi.');
       }
