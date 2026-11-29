@@ -1,3 +1,7 @@
+import { DEFAULT_ADMIN_TOKEN } from './defaultAdminToken';
+
+export { DEFAULT_ADMIN_TOKEN } from './defaultAdminToken';
+
 /**
  * Token admin bersama untuk API internal (/api/*).
  *
@@ -10,8 +14,6 @@
  * penuh memerlukan autentikasi sesi di server (mis. verifikasi Firebase ID
  * token) — lihat README bagian Keamanan.
  */
-
-export const DEFAULT_ADMIN_TOKEN = 'kka-master-7f3c9a1e-2b4d';
 
 type MaybeViteImportMeta = { env?: Record<string, string | undefined> };
 

@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
-import { DEFAULT_ADMIN_TOKEN } from '../src/config/adminToken';
+import { DEFAULT_ADMIN_TOKEN } from '../src/config/defaultAdminToken';
 
 /** Token admin efektif: env ADMIN_API_TOKEN meng-override nilai default. */
 export const ADMIN_TOKEN: string = process.env.ADMIN_API_TOKEN?.trim() || DEFAULT_ADMIN_TOKEN;
