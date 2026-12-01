@@ -4,9 +4,12 @@ import { findStudentForLogin } from '../../server/studentLogin';
 const LOGIN_WINDOW_MS = 5 * 60_000;
 const LOGIN_ATTEMPT_LIMIT = 20;
 const loginAttempts = new Map<string, { count: number; resetAt: number }>();
-const sessionSecret =
-  process.env.STUDENT_SESSION_SECRET?.trim() ||
-  `${process.env.ADMIN_API_TOKEN?.trim() || DEFAULT_ADMIN_TOKEN}:student-session`;
+
+function getSessionSecret(): string {
+  const environment = typeof process === 'undefined' ? {} : process.env;
+  const adminToken = environment.ADMIN_API_TOKEN?.trim() || DEFAULT_ADMIN_TOKEN;
+  return environment.STUDENT_SESSION_SECRET?.trim() || `${adminToken}:student-session`;
+}
 
 function encodeBase64Url(bytes: Uint8Array): string {
   let binary = '';
@@ -30,7 +33,7 @@ async function createLoginSession(claims: {
   );
   const key = await crypto.subtle.importKey(
     'raw',
-    new TextEncoder().encode(sessionSecret),
+    new TextEncoder().encode(getSessionSecret()),
     { name: 'HMAC', hash: 'SHA-256' },
     false,
     ['sign']
