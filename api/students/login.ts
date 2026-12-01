@@ -1,8 +1,6 @@
+import { createHmac } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import {
-  createRateLimiter,
-  createStudentSessionToken,
-} from '../../server/security';
+import { DEFAULT_ADMIN_TOKEN } from '../../src/config/defaultAdminToken';
 import { findStudentForLogin } from '../../server/studentLogin';
 
 interface LoginRequest extends IncomingMessage {
@@ -14,11 +12,59 @@ interface LoginResponse extends ServerResponse {
   json(body: unknown): this;
 }
 
-const loginLimiter = createRateLimiter({
-  windowMs: 5 * 60_000,
-  max: 20,
-  keyPrefix: 'student-login',
-});
+const LOGIN_WINDOW_MS = 5 * 60_000;
+const LOGIN_ATTEMPT_LIMIT = 20;
+const loginAttempts = new Map<string, { count: number; resetAt: number }>();
+const sessionSecret =
+  process.env.STUDENT_SESSION_SECRET?.trim() ||
+  `${process.env.ADMIN_API_TOKEN?.trim() || DEFAULT_ADMIN_TOKEN}:student-session`;
+
+function createLoginSession(claims: {
+  studentId: string;
+  className: string;
+  attendanceNo: number;
+  nis: string;
+  name: string;
+}): { token: string; expiresAt: number } {
+  const expiresAt = Date.now() + 6 * 60 * 60 * 1000;
+  const payload = Buffer.from(
+    JSON.stringify({ ...claims, expiresAt }),
+    'utf8'
+  ).toString('base64url');
+  const signature = createHmac('sha256', sessionSecret)
+    .update(payload)
+    .digest('base64url');
+  return { token: `${payload}.${signature}`, expiresAt };
+}
+
+function checkLoginLimit(key: string): {
+  allowed: boolean;
+  remaining: number;
+  resetAt: number;
+} {
+  const now = Date.now();
+  for (const [attemptKey, bucket] of loginAttempts) {
+    if (bucket.resetAt <= now) loginAttempts.delete(attemptKey);
+  }
+
+  const bucket = loginAttempts.get(key);
+  if (!bucket) {
+    const newBucket = { count: 1, resetAt: now + LOGIN_WINDOW_MS };
+    loginAttempts.set(key, newBucket);
+    return {
+      allowed: true,
+      remaining: LOGIN_ATTEMPT_LIMIT - 1,
+      resetAt: newBucket.resetAt,
+    };
+  }
+
+  bucket.count += 1;
+  return {
+    allowed: bucket.count <= LOGIN_ATTEMPT_LIMIT,
+    remaining: Math.max(0, LOGIN_ATTEMPT_LIMIT - bucket.count),
+    resetAt: bucket.resetAt,
+  };
+}
 
 export default function handler(req: LoginRequest, res: LoginResponse): void {
   if (req.method !== 'POST') {
@@ -37,7 +83,7 @@ export default function handler(req: LoginRequest, res: LoginResponse): void {
       .trim() ||
     req.socket?.remoteAddress ||
     'unknown';
-  const rateLimit = loginLimiter.hit(clientIp);
+  const rateLimit = checkLoginLimit(clientIp);
   res.setHeader('X-RateLimit-Limit', '20');
   res.setHeader('X-RateLimit-Remaining', String(rateLimit.remaining));
   if (!rateLimit.allowed) {
@@ -80,7 +126,7 @@ export default function handler(req: LoginRequest, res: LoginResponse): void {
     return;
   }
 
-  const session = createStudentSessionToken({
+  const session = createLoginSession({
     studentId: student.id,
     className: student.className,
     attendanceNo: Number(student.attendanceNo),
