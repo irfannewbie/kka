@@ -1,4 +1,3 @@
-import { createHmac } from 'node:crypto';
 import { DEFAULT_ADMIN_TOKEN } from '../../src/config/defaultAdminToken';
 import { findStudentForLogin } from '../../server/studentLogin';
 
@@ -9,21 +8,42 @@ const sessionSecret =
   process.env.STUDENT_SESSION_SECRET?.trim() ||
   `${process.env.ADMIN_API_TOKEN?.trim() || DEFAULT_ADMIN_TOKEN}:student-session`;
 
-function createLoginSession(claims: {
+function encodeBase64Url(bytes: Uint8Array): string {
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary)
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/g, '');
+}
+
+async function createLoginSession(claims: {
   studentId: string;
   className: string;
   attendanceNo: number;
   nis: string;
   name: string;
-}): { token: string; expiresAt: number } {
+}): Promise<{ token: string; expiresAt: number }> {
   const expiresAt = Date.now() + 6 * 60 * 60 * 1000;
-  const payload = Buffer.from(
-    JSON.stringify({ ...claims, expiresAt }),
-    'utf8'
-  ).toString('base64url');
-  const signature = createHmac('sha256', sessionSecret)
-    .update(payload)
-    .digest('base64url');
+  const payload = encodeBase64Url(
+    new TextEncoder().encode(JSON.stringify({ ...claims, expiresAt }))
+  );
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(sessionSecret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const signature = encodeBase64Url(
+    new Uint8Array(
+      await crypto.subtle.sign(
+        'HMAC',
+        key,
+        new TextEncoder().encode(payload)
+      )
+    )
+  );
   return { token: `${payload}.${signature}`, expiresAt };
 }
 
@@ -142,7 +162,7 @@ export default {
       );
     }
 
-    const session = createLoginSession({
+    const session = await createLoginSession({
       studentId: student.id,
       className: student.className,
       attendanceNo: Number(student.attendanceNo),
